@@ -10,17 +10,43 @@ public partial class MiniMonitorWindow : Window
     private readonly Func<Task<double>> _onQuickBoost;
     private readonly Action _onRestoreMain;
     private readonly Action _onHidden;
+    private readonly Action<double, double>? _onPositionSaved;
 
-    public MiniMonitorWindow(Func<Task<double>> onQuickBoost, Action onRestoreMain, Action onHidden)
+    public MiniMonitorWindow(
+        Func<Task<double>> onQuickBoost,
+        Action onRestoreMain,
+        Action onHidden,
+        double? savedLeft = null,
+        double? savedTop = null,
+        Action<double, double>? onPositionSaved = null)
     {
         InitializeComponent();
         _onQuickBoost = onQuickBoost;
         _onRestoreMain = onRestoreMain;
         _onHidden = onHidden;
+        _onPositionSaved = onPositionSaved;
 
         var area = SystemParameters.WorkArea;
-        Left = area.Right - Width - 20;
-        Top = area.Top + 20;
+        double defaultLeft = area.Right - Width - 20;
+        double defaultTop = area.Top + 20;
+
+        double targetLeft = savedLeft ?? defaultLeft;
+        double targetTop = savedTop ?? defaultTop;
+
+        // 多螢幕防呆：若原本座標已超出目前虛擬桌面範圍，自動歸回主螢幕右上角
+        double vLeft = SystemParameters.VirtualScreenLeft;
+        double vTop = SystemParameters.VirtualScreenTop;
+        double vRight = vLeft + SystemParameters.VirtualScreenWidth;
+        double vBottom = vTop + SystemParameters.VirtualScreenHeight;
+
+        if (targetLeft < vLeft || targetLeft + Width > vRight || targetTop < vTop || targetTop + Height > vBottom)
+        {
+            targetLeft = defaultLeft;
+            targetTop = defaultTop;
+        }
+
+        Left = targetLeft;
+        Top = targetTop;
     }
 
     public void UpdateTelemetry(LiveTelemetrySnapshot snap)
@@ -41,7 +67,10 @@ public partial class MiniMonitorWindow : Window
     private void Root_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ButtonState == MouseButtonState.Pressed)
+        {
             DragMove();
+            _onPositionSaved?.Invoke(Left, Top);
+        }
     }
 
     private void BtnOpenMain_Click(object sender, RoutedEventArgs e) => _onRestoreMain();

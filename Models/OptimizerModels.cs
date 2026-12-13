@@ -444,3 +444,27 @@ public sealed class AutoMaintenanceStatus
     public string NextRunTime { get; init; } = "-";
     public string LastRunTime { get; init; } = "-";
 }
+
+public sealed class InstalledSoftwareItem
+{
+    public required string DisplayName { get; init; }
+    public required string Publisher { get; init; }
+    public required string DisplayVersion { get; init; }
+    public required string InstallDateRaw { get; init; }
+    public required string InstallDateFormatted { get; init; }
+    public long EstimatedSizeKb { get; init; }
+    public required string InstallLocation { get; init; }
+    public required string UninstallCommand { get; init; }
+    public required string ScopeLabel { get; init; }
+
+    public bool HasInstallLocation => !string.IsNullOrWhiteSpace(InstallLocation) && System.IO.Directory.Exists(InstallLocation);
+    public string SizeFormatted => EstimatedSizeKb > 0 ? CleanupItem.FormatBytes(EstimatedSizeKb * 1024L) : "-";
+    public string MetaLine => $"{(string.IsNullOrWhiteSpace(Publisher) ? "未知發行商" : Publisher)}・v{(string.IsNullOrWhiteSpace(DisplayVersion) ? "-" : DisplayVersion)}・{InstallDateFormatted}";
+    public string FullTooltip =>
+        $"軟體名稱：{DisplayName}\n" +
+        $"發行商：{(string.IsNullOrWhiteSpace(Publisher) ? "未標示" : Publisher)}\n" +
+        $"版本：{(string.IsNullOrWhiteSpace(DisplayVersion) ? "未標示" : DisplayVersion)}\n" +
+        $"安裝日期：{InstallDateFormatted}\n" +
+        $"估計大小：{SizeFormatted}（{ScopeLabel}）\n" +
+        $"安裝目錄：{(string.IsNullOrWhiteSpace(InstallLocation) ? "未登錄" : InstallLocation)}";
+}

@@ -26,12 +26,20 @@ public partial class MainWindow : Window
     private readonly PerformanceMonitorService _monitorService = new();
     private readonly DuplicateAndEmptyCleanerService _dupEmptyService = new();
     private readonly AutoMaintenanceService _autoMaintService = new();
+    private readonly SoftwareUninstallerService _uninstallerService = new();
     private readonly DispatcherTimer _liveMonitorTimer = new();
     private MiniMonitorWindow? _miniMonitor;
     private TrayIconService? _trayService;
     private CancellationTokenSource? _wingetCts;
+    private AppSettings _settings = new();
+    private bool _isInitializingSettings = true;
+    private bool _isCoreInitialized;
     private bool _isExplicitExit;
     private bool _hasShownTrayBalloon;
+    private bool _installedAppsLoaded;
+    private string? _latestReleaseUrl;
+    private List<InstalledSoftwareItem> _allInstalledSoftware = [];
+    private readonly ObservableCollection<InstalledSoftwareItem> _filteredInstalledSoftware = [];
     private DateTime _lastAutoRamRelease = DateTime.MinValue;
     private int _smartRamThreshold = 80;
     private bool _autoRamRunning;
@@ -58,11 +66,10 @@ public partial class MainWindow : Window
     private string _activePowerPlan = "偵測中...";
     private string? _recommendedDnsPresetKey;
 
-    public MainWindow()
+    public MainWindow(bool startMinimized = false)
     {
         InitializeComponent();
         WindowChromeHelper.EnableDarkTitleBar(this);
-        Loaded += MainWindow_Loaded;
         Closing += MainWindow_Closing;
         Closed += (_, _) =>
         {
@@ -70,6 +77,8 @@ public partial class MainWindow : Window
             _miniMonitor?.Close();
             _trayService?.Dispose();
         };
+
+        InitializeCoreOnStartup(startMinimized);
     }
 
     private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
@@ -85,10 +94,20 @@ public partial class MainWindow : Window
                     "WinPulse 已常駐右下角工具列",
                     "點擊系統匣圖示可重新開啟主視窗；按右鍵可快速釋放記憶體或完全結束。");
             }
+            return;
+        }
+
+        if (!_isExplicitExit)
+        {
+            _isExplicitExit = true;
+            _liveMonitorTimer.Stop();
+            _miniMonitor?.Close();
+            _trayService?.Dispose();
+            Application.Current.Shutdown();
         }
     }
 
-    private void RestoreFromTray()
+    public void RestoreFromTray()
     {
         Dispatcher.Invoke(() =>
         {
@@ -116,23 +135,159 @@ public partial class MainWindow : Window
 
     private bool IsDryRun => ChkDryRun.IsChecked == true;
 
-    private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
+    private async void InitializeCoreOnStartup(bool startMinimized)
     {
+        if (_isCoreInitialized) return;
+        _isCoreInitialized = true;
+
         UpdateAdminBadge();
         PortableBadge.Visibility = AppPaths.IsPortableMode ? Visibility.Visible : Visibility.Collapsed;
         InitDataCollections();
         PopulateLargeFileDriveScopes();
+        ApplySavedSettingsToUi();
         InitTrayIcon();
+
         AppendLog(AppPaths.IsPortableMode
-            ? $"WinPulse v2.5（攜帶版）已啟動，資料目錄：{AppPaths.DataRoot}"
-            : "WinPulse v2.5 已啟動。");
+            ? $"WinPulse v{UpdateCheckService.CurrentVersionText}（攜帶版）已啟動，資料目錄：{AppPaths.DataRoot}"
+            : $"WinPulse v{UpdateCheckService.CurrentVersionText} 已啟動。");
+        if (startMinimized)
+            AppendLog("[靜默啟動] 已依開機設定直接常駐於右下角系統匣。");
         if (!ProcessRunner.IsAdministrator())
-        {
             AppendLog("[提示] 目前以一般權限執行：瀏覽與掃描不受影響；如需執行全系統優化、WinSxS 清理、磁碟最佳化或 DNS 切換，請點左下角「提權」。");
-        }
 
         await RefreshEverythingAsync();
         StartLiveMonitorLoop();
+
+        if (_settings.ShowMiniMonitor)
+            ShowOrCreateMiniMonitor();
+
+        if (_settings.AutoCheckUpdates)
+            _ = RunSilentStartupUpdateCheckAsync();
+    }
+
+    private async Task RunSilentStartupUpdateCheckAsync()
+    {
+        await Task.Delay(3500);
+        var result = await UpdateCheckService.CheckLatestAsync();
+        if (result.Success && result.HasUpdate)
+        {
+            Dispatcher.Invoke(() =>
+            {
+                _latestReleaseUrl = result.ReleaseUrl;
+                TxtUpdateBannerMsg.Text = $"發現 WinPulse 新版本 v{result.LatestVersion}（目前 v{result.CurrentVersion}），建議下載新版攜帶包。";
+                UpdateBanner.Visibility = Visibility.Visible;
+                AppendLog($"[自動檢查更新] 發現新版本 v{result.LatestVersion}：{result.ReleaseUrl}");
+            });
+        }
+    }
+
+    private void BtnOpenReleasePage_Click(object sender, RoutedEventArgs e)
+    {
+        var url = string.IsNullOrWhiteSpace(_latestReleaseUrl)
+            ? "https://github.com/c07411994-star/WinPulse-Optimizer/releases"
+            : _latestReleaseUrl;
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch { /* ignore */ }
+    }
+
+    private void BtnDismissUpdateBanner_Click(object sender, RoutedEventArgs e) =>
+        UpdateBanner.Visibility = Visibility.Collapsed;
+
+    private void ApplySavedSettingsToUi()
+    {
+        _isInitializingSettings = true;
+        try
+        {
+            _settings = SettingsService.Load();
+            ChkMinimizeToTray.IsChecked = _settings.MinimizeToTrayOnClose;
+            ChkStartWithWindows.IsChecked = SettingsService.IsStartWithWindowsEnabled();
+            ChkAutoCheckUpdates.IsChecked = _settings.AutoCheckUpdates;
+
+            _smartRamThreshold = _settings.SmartRamThreshold;
+            foreach (ComboBoxItem item in CmbSmartRamThreshold.Items)
+            {
+                if (item.Tag?.ToString() == _smartRamThreshold.ToString())
+                {
+                    CmbSmartRamThreshold.SelectedItem = item;
+                    break;
+                }
+            }
+
+            ChkSmartRamAuto.IsChecked = _settings.SmartRamAutoEnabled;
+            TxtAutoRamStatus.Text = _settings.SmartRamAutoEnabled
+                ? $"監控中（超過 {_smartRamThreshold}% 自動釋放）"
+                : "已關閉";
+        }
+        finally
+        {
+            _isInitializingSettings = false;
+        }
+    }
+
+    private void SaveCurrentSettings()
+    {
+        if (_isInitializingSettings) return;
+        _settings.MinimizeToTrayOnClose = ChkMinimizeToTray.IsChecked == true;
+        _settings.SmartRamAutoEnabled = ChkSmartRamAuto.IsChecked == true;
+        _settings.SmartRamThreshold = _smartRamThreshold;
+        _settings.AutoCheckUpdates = ChkAutoCheckUpdates.IsChecked == true;
+        SettingsService.Save(_settings);
+    }
+
+    private void ChkAutoCheckUpdates_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isInitializingSettings) return;
+        SaveCurrentSettings();
+    }
+
+    private void ChkMinimizeToTray_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isInitializingSettings) return;
+        SaveCurrentSettings();
+    }
+
+    private void ChkStartWithWindows_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isInitializingSettings) return;
+        bool enable = ChkStartWithWindows.IsChecked == true;
+        if (SettingsService.SetStartWithWindows(enable, out var msg))
+        {
+            AppendLog($"[開機啟動] {msg}");
+            SetBusy(false, msg, isFinished: false);
+        }
+        else
+        {
+            AppendLog($"[開機啟動] {msg}");
+            _isInitializingSettings = true;
+            ChkStartWithWindows.IsChecked = !enable;
+            _isInitializingSettings = false;
+        }
+    }
+
+    private async void BtnCheckAppUpdate_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (_isBusy) return;
+        SetBusy(true, "正在連線 GitHub 檢查 WinPulse 最新版本...");
+        var result = await UpdateCheckService.CheckLatestAsync();
+        AppendLog($"[版本檢查] {result.Message}");
+        SetBusy(false, result.Success
+            ? (result.HasUpdate ? $"發現新版本 v{result.LatestVersion}！" : $"目前 v{result.CurrentVersion} 已是最新版本")
+            : "無法連線檢查更新");
+
+        if (result.Success && result.HasUpdate)
+        {
+            var go = MessageBox.Show(result.Message, "發現新版本", MessageBoxButton.YesNo, MessageBoxImage.Information);
+            if (go == MessageBoxResult.Yes)
+            {
+                try { Process.Start(new ProcessStartInfo(result.ReleaseUrl) { UseShellExecute = true }); }
+                catch { /* ignore */ }
+            }
+        }
+        else
+        {
+            MessageBox.Show(result.Message, "版本檢查", MessageBoxButton.OK,
+                result.Success ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        }
     }
 
     private void InitTrayIcon()
@@ -244,16 +399,18 @@ public partial class MainWindow : Window
         TxtHealthGrade.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(fgHex));
         HealthGradePill.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(bgHex));
         HealthGradePill.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(bdHex));
+        HealthScoreRing.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(bdHex));
 
-        HealthScoreTip.ToolTip =
+        var scoreTooltip =
             $"系統健康評分明細（總分 {total} / 100）：\n" +
             $"• 安全優化完成度：{optScore} / 40（已套用 {safeApplied}/{safeItems.Count} 項）\n" +
             $"• 磁碟空間與硬碟健康：{diskScore} / 25{(hasDiskAlert ? "（偵測到硬碟健康警告）" : "")}\n" +
             $"• 暫存檔清潔度：{cleanScore} / 20（可清理 {CleanupItem.FormatBytes(cleanBytes)}）\n" +
             $"• 即時記憶體餘裕：{ramScore} / 15（目前 {_lastRamUsagePct}%）";
+        HealthScoreRing.ToolTip = scoreTooltip;
     }
 
-    private void BtnToggleMiniMonitor_Click(object sender, RoutedEventArgs e)
+    private void ShowOrCreateMiniMonitor()
     {
         if (_miniMonitor is null)
         {
@@ -264,45 +421,64 @@ public partial class MainWindow : Window
                     await RefreshRamCardOnlyAsync();
                     return freedMb;
                 },
-                onRestoreMain: () =>
+                onRestoreMain: RestoreFromTray,
+                onHidden: () =>
                 {
-                    if (WindowState == WindowState.Minimized)
-                        WindowState = WindowState.Normal;
-                    Activate();
+                    BtnToggleMiniMonitor.Content = "懸浮監控";
+                    _settings.ShowMiniMonitor = false;
+                    SettingsService.Save(_settings);
                 },
-                onHidden: () => BtnToggleMiniMonitor.Content = "懸浮監控");
+                savedLeft: _settings.MiniMonitorLeft,
+                savedTop: _settings.MiniMonitorTop,
+                onPositionSaved: (left, top) =>
+                {
+                    _settings.MiniMonitorLeft = left;
+                    _settings.MiniMonitorTop = top;
+                    SettingsService.Save(_settings);
+                });
         }
 
-        if (_miniMonitor.IsVisible)
+        _miniMonitor.UpdateTelemetry(_monitorService.Sample());
+        _miniMonitor.Show();
+        BtnToggleMiniMonitor.Content = "隱藏懸浮";
+        _settings.ShowMiniMonitor = true;
+        SettingsService.Save(_settings);
+    }
+
+    private void BtnToggleMiniMonitor_Click(object sender, RoutedEventArgs e)
+    {
+        if (_miniMonitor is not null && _miniMonitor.IsVisible)
         {
             _miniMonitor.Hide();
             BtnToggleMiniMonitor.Content = "懸浮監控";
+            _settings.ShowMiniMonitor = false;
+            SettingsService.Save(_settings);
         }
         else
         {
-            _miniMonitor.UpdateTelemetry(_monitorService.Sample());
-            _miniMonitor.Show();
-            BtnToggleMiniMonitor.Content = "隱藏懸浮";
+            ShowOrCreateMiniMonitor();
         }
     }
 
     private void ChkSmartRamAuto_Changed(object sender, RoutedEventArgs e)
     {
-        if (!IsLoaded) return;
+        if (_isInitializingSettings) return;
         bool on = ChkSmartRamAuto.IsChecked == true;
         TxtAutoRamStatus.Text = on ? $"監控中（超過 {_smartRamThreshold}% 自動釋放）" : "已關閉";
+        SaveCurrentSettings();
         AppendLog(on
-            ? $"[智慧記憶體] 已開啟自動釋放（門檻 {_smartRamThreshold}%，冷卻 5 分鐘）。"
-            : "[智慧記憶體] 已關閉自動釋放。");
+            ? $"[智慧記憶體] 已開啟自動釋放（門檻 {_smartRamThreshold}%，冷卻 5 分鐘，已自動記憶設定）。"
+            : "[智慧記憶體] 已關閉自動釋放（已自動記憶設定）。");
     }
 
     private void CmbSmartRamThreshold_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (!IsLoaded) return;
+        if (_isInitializingSettings) return;
         var tag = (CmbSmartRamThreshold.SelectedItem as ComboBoxItem)?.Tag?.ToString();
         if (int.TryParse(tag, out var pct))
         {
             _smartRamThreshold = pct;
+            SaveCurrentSettings();
             if (ChkSmartRamAuto.IsChecked == true)
                 TxtAutoRamStatus.Text = $"監控中（超過 {_smartRamThreshold}% 自動釋放）";
         }
@@ -334,6 +510,7 @@ public partial class MainWindow : Window
         ListWingetApps.ItemsSource = _wingetApps;
         ListDuplicateFiles.ItemsSource = _duplicateFiles;
         ListEmptyFolders.ItemsSource = _emptyFolders;
+        ListInstalledSoftware.ItemsSource = _filteredInstalledSoftware;
     }
 
     private void PopulateLargeFileDriveScopes()
@@ -591,19 +768,154 @@ public partial class MainWindow : Window
         ActionsPrivBloat.Visibility = isBloat ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void QuickLargeFiles_Click(object sender, MouseButtonEventArgs e)
+    private void QuickLargeFilesBtn_Click(object sender, RoutedEventArgs e)
     {
         NavCleanup.IsChecked = true;
         SubCleanLarge.IsChecked = true;
     }
 
-    private void QuickDiskOpt_Click(object sender, MouseButtonEventArgs e)
+    private void QuickDiskOptBtn_Click(object sender, RoutedEventArgs e)
     {
         NavPerformance.IsChecked = true;
         SubPerfDisk.IsChecked = true;
     }
 
-    private void QuickUpdates_Click(object sender, MouseButtonEventArgs e) => NavUpdates.IsChecked = true;
+    private void QuickUpdatesBtn_Click(object sender, RoutedEventArgs e) => NavUpdates.IsChecked = true;
+
+    private async void SoftSubTab_Checked(object sender, RoutedEventArgs e)
+    {
+        if (PanelSoftUpdates is null) return;
+        bool isUpd = SubSoftUpdates.IsChecked == true;
+        PanelSoftUpdates.Visibility = isUpd ? Visibility.Visible : Visibility.Collapsed;
+        ActionsSoftUpdates.Visibility = isUpd ? Visibility.Visible : Visibility.Collapsed;
+        PanelSoftUninstall.Visibility = !isUpd ? Visibility.Visible : Visibility.Collapsed;
+        ActionsSoftUninstall.Visibility = !isUpd ? Visibility.Visible : Visibility.Collapsed;
+
+        if (!isUpd && !_installedAppsLoaded)
+            await ReloadInstalledSoftwareAsync();
+    }
+
+    private async Task ReloadInstalledSoftwareAsync()
+    {
+        if (_isBusy) return;
+        SetBusy(true, "正在載入本機已安裝傳統應用程式清單...");
+        try
+        {
+            _allInstalledSoftware = await _uninstallerService.LoadInstalledProgramsAsync(AppendLog);
+            _installedAppsLoaded = true;
+            ApplyInstalledSoftwareFilterAndSort();
+        }
+        finally
+        {
+            SetBusy(false, $"已載入 {_allInstalledSoftware.Count} 款已安裝程式", isFinished: false);
+        }
+    }
+
+    private void ApplyInstalledSoftwareFilterAndSort()
+    {
+        if (TxtUninstallSearch is null) return;
+        var keyword = TxtUninstallSearch.Text?.Trim() ?? "";
+        TxtUninstallPlaceholder.Visibility = string.IsNullOrEmpty(keyword) ? Visibility.Visible : Visibility.Collapsed;
+
+        IEnumerable<InstalledSoftwareItem> query = _allInstalledSoftware;
+        if (!string.IsNullOrEmpty(keyword))
+        {
+            query = query.Where(i =>
+                i.DisplayName.Contains(keyword, StringComparison.OrdinalIgnoreCase) ||
+                i.Publisher.Contains(keyword, StringComparison.OrdinalIgnoreCase));
+        }
+
+        var sortTag = (CmbUninstallSort.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "name";
+        query = sortTag switch
+        {
+            "size" => query.OrderByDescending(i => i.EstimatedSizeKb).ThenBy(i => i.DisplayName),
+            "date" => query.OrderByDescending(i => i.InstallDateRaw).ThenBy(i => i.DisplayName),
+            _ => query.OrderBy(i => i.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+        };
+
+        var result = query.ToList();
+        _filteredInstalledSoftware.Clear();
+        foreach (var item in result)
+            _filteredInstalledSoftware.Add(item);
+
+        TxtUninstallCount.Text = string.IsNullOrEmpty(keyword)
+            ? $"共 {result.Count} 款軟體"
+            : $"符合 {result.Count} / {_allInstalledSoftware.Count} 款";
+    }
+
+    private async void BtnReloadInstalledApps_Click(object sender, RoutedEventArgs e) =>
+        await ReloadInstalledSoftwareAsync();
+
+    private void TxtUninstallSearch_TextChanged(object sender, TextChangedEventArgs e) =>
+        ApplyInstalledSoftwareFilterAndSort();
+
+    private void CmbUninstallSort_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_installedAppsLoaded)
+            ApplyInstalledSoftwareFilterAndSort();
+    }
+
+    private void BtnOpenSoftwareFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.DataContext is InstalledSoftwareItem item)
+            SoftwareUninstallerService.OpenInstallFolder(item.InstallLocation);
+    }
+
+    private async void BtnUninstallSoftware_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isBusy || sender is not Button btn || btn.DataContext is not InstalledSoftwareItem item) return;
+
+        var confirm = MessageBox.Show(
+            $"確定要{(IsDryRun ? "模擬" : "")}解除安裝「{item.DisplayName}」嗎？\n\n將啟動該軟體官方解除安裝程式。",
+            "確認解除安裝",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes) return;
+
+        SetBusy(true, $"正在解除安裝「{item.DisplayName}」...");
+        string summary = $"「{item.DisplayName}」解除安裝作業結束";
+        List<string> leftovers = [];
+        try
+        {
+            var (launched, foundLeftovers) = await _uninstallerService.UninstallAsync(item, IsDryRun, AppendLog);
+            leftovers = foundLeftovers;
+            summary = launched
+                ? (IsDryRun ? $"模擬預覽：將啟動「{item.DisplayName}」解除安裝程式" : $"「{item.DisplayName}」解除安裝程式已結束")
+                : $"無法啟動「{item.DisplayName}」解除安裝程式";
+        }
+        finally
+        {
+            SetBusy(false, summary);
+        }
+
+        if (!IsDryRun)
+        {
+            await ReloadInstalledSoftwareAsync();
+
+            if (leftovers.Count > 0)
+            {
+                var choice = MessageBox.Show(
+                    $"偵測到「{item.DisplayName}」的原始安裝資料夾仍有殘留檔案：\n\n{string.Join("\n", leftovers)}\n\n是否要將該殘留資料夾安全移至 Windows 資源回收筒？\n（選「否」則不更動，您可自行檢視）",
+                    "偵測到解除安裝殘留目錄",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Information);
+
+                if (choice == MessageBoxResult.Yes)
+                {
+                    int moved = 0;
+                    foreach (var dir in leftovers)
+                    {
+                        if (DuplicateAndEmptyCleanerService.MoveToRecycleBin(dir))
+                        {
+                            moved++;
+                            AppendLog($"[殘留清理] 已將殘留目錄移至資源回收筒：{dir}");
+                        }
+                    }
+                    SetBusy(false, $"已將 {moved} 個殘留資料夾移至資源回收筒");
+                }
+            }
+        }
+    }
 
     // ==================== 頂部四張 KPI 卡片點擊詳情 ====================
     private void CardOs_Click(object sender, MouseButtonEventArgs e)
@@ -660,9 +972,15 @@ public partial class MainWindow : Window
     private void BtnElevate_Click(object sender, RoutedEventArgs e)
     {
         if (ProcessRunner.RestartAsAdministrator())
+        {
+            if (Application.Current is App app)
+                app.ReleaseSingleInstanceForRelaunch();
             ExitApplicationCompletely();
+        }
         else
+        {
             AppendLog("[提示] 您取消了系統管理員權限授權。");
+        }
     }
 
     private void BtnClearLog_Click(object sender, RoutedEventArgs e)

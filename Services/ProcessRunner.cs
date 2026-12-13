@@ -127,9 +127,11 @@ public static class ProcessRunner
 
         try
         {
+            var args = AppPaths.IsPortableMode ? "--elevated --portable" : "--elevated";
             var psi = new ProcessStartInfo
             {
                 FileName = exePath,
+                Arguments = args,
                 UseShellExecute = true,
                 Verb = "runas"
             };

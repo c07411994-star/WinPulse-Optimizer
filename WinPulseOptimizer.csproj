@@ -9,7 +9,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>WinPulseOptimizer</AssemblyName>
     <RootNamespace>WinPulseOptimizer</RootNamespace>
-    <Version>2.5.0</Version>
+    <Version>2.6.0</Version>
     <Authors>WinPulse</Authors>
     <Product>WinPulse Windows 一鍵系統優化工具</Product>
     <Description>安全、模組化、可一鍵還原的 Windows 10/11 系統優化與維護工具</Description>
