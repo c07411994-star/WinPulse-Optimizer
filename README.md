@@ -1,0 +1,58 @@
+# WinPulse v2.5 — Windows 一鍵系統優化與維護工具
+
+輕量、原生、開源、零廣告且支援**完整一鍵還原**與**隨身攜帶模式（Portable）**的 Windows 10 / 11 系統優化桌面應用程式（C# WPF / .NET 9，零外部 NuGet 相依套件）。
+
+## 設計理念與參考開源專案
+借鏡 GitHub 主流開源系統工具的安全調校經驗重新獨立開發：
+- **ChrisTitusTech/winutil**：模組化系統微調與修復流程
+- **hellzerg/optimizer**：輕量原生桌面 UI、隱私保護與 DNS 快速切換
+- **Raphire/Win11Debloat**：安全、不破壞核心服務的預載 UWP 清理策略
+- **farag2/Sophia-Script-for-Windows**：嚴謹可逆的還原與備份原則
+
+## 核心功能一覽
+- **系統總覽與一鍵安全優化**
+  - 四張可點擊互動 KPI 卡片（作業系統與硬體規格、記憶體即時排行與結束工作、所有磁碟 SSD/HDD 健康狀態、安全優化進度與暫存明細）。
+  - 透明化 **0～100 系統健康評分**、**模擬預覽模式（Dry-Run）**、**關閉常駐系統匣**、以及超迷你 **202×34 桌面懸浮效能條**。
+- **空間清理與大檔案管理**
+  - 安全暫存與快取清理（`%TEMP%`、`Windows\Temp`、Windows Update 下載快取、縮圖、WER 傾印、DirectX、Edge/Chrome 網頁暫存、資源回收筒）。
+  - **WinSxS 系統元件深度清理**（`DISM /StartComponentCleanup` ＋ 空間預分析與即時百分比進度條）。
+  - **大檔案空間分析器**（前 25 名吃空間大檔案，一鍵開啟所在資料夾）。
+  - **重複大檔案（三階段 SHA-256 比對）與空資料夾清理**（自動保留原檔、移除項目一律安全移至資源回收筒）。
+- **效能調校、磁碟最佳化與智慧記憶體**
+  - 電源計畫快速切換（平衡／高效能／自動解鎖終極效能）。
+  - **智慧記憶體監控與自動釋放**（每 2 秒即時偵測 CPU/RAM，可設定門檻自動溫和整理工作集並附 5 分鐘冷卻）。
+  - **智慧磁碟最佳化**（自動區分 SSD 執行安全 `ReTrim`、HDD 執行磁碟重組，並監控硬碟健康度）。
+  - **無損開機啟動項管理器**（採用與工作管理員相同的 `StartupApproved\Run` 旗標）。
+- **隱私保護與預載 UWP 清理**
+  - 停用遙測、廣告 ID、推廣建議、Bing 搜尋、靜默推播 App、活動歷程、Copilot、小工具等，並可安全移除預載 UWP App。
+- **軟體一鍵更新中心（`winget`）**
+  - 掃描過期應用程式並支援勾選批次靜默更新與**即時取消**。
+- **網路診斷與系統修復**
+  - DNS 快速切換（Cloudflare / Google / Quad9 / AdGuard / DHCP）、**Ping 智慧延遲診斷與一鍵後續建議**、Winsock/TCP-IP 重設、`sfc /scannow`、`DISM /RestoreHealth`、重啟檔案總管。
+- **備份還原與定期自動維護**
+  - 每次登錄檔變更自動留存倒序可還原 JSON 快照，並支援 Windows 系統還原點與 **原生工作排程器（`schtasks`）定期自動維護**。
+
+## 攜帶版（Portable Mode）使用方式
+前往本專案的 **[Releases](../../releases)** 頁面下載攜帶版 ZIP：
+1. **輕量攜帶版（~200 KB）**：需電腦已安裝 [.NET 9 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/9.0)。
+2. **完全獨立攜帶版（Self-Contained，由 GitHub Actions 自動建置）**：內含完整執行期，免裝任何元件隨插即用。
+
+解壓縮後目錄中內含 `portable.mode` 標記檔，程式會自動啟用**攜帶版模式**（側邊欄顯示綠色 `攜帶版` 徽章），所有備份快照與維護紀錄均儲存於程式旁的 `Data\` 資料夾中，不在目標電腦殘留設定檔。
+
+## 本機自行從原始碼建置
+需求：Windows 10 / 11 與 [.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0)
+
+```powershell
+# 編譯並執行
+dotnet build -c Release
+dotnet run -c Release
+
+# 發佈單一獨立可執行檔（輕量版）
+dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=none -p:DebugSymbols=false -o .\dist
+
+# 發佈完全免裝 .NET 獨立可攜版
+dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o .\dist-standalone
+```
+
+## 授權條款
+本專案採 [MIT License](LICENSE) 開源授權。

@@ -1,0 +1,19 @@
+# .NET / Visual Studio
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.cache
+
+# Local publish / portable build outputs (distributed via GitHub Releases)
+dist/
+dist_tmp/
+publish/
+publish_*/
+release/
+Data/
+portable.mode
+
+# Local offline NuGet override (so GitHub Actions can build self-contained releases)
+NuGet.Config
