@@ -13,7 +13,7 @@ public sealed record UpdateCheckResult(
 
 public static class UpdateCheckService
 {
-    public const string CurrentVersionText = "2.6.1";
+    public const string CurrentVersionText = "2.6.2";
     private const string LatestReleaseApi = "https://api.github.com/repos/c07411994-star/WinPulse-Optimizer/releases/latest";
     private const string FallbackReleasesPage = "https://github.com/c07411994-star/WinPulse-Optimizer/releases";
 

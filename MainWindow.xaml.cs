@@ -37,6 +37,7 @@ public partial class MainWindow : Window
     private bool _isExplicitExit;
     private bool _hasShownTrayBalloon;
     private bool _installedAppsLoaded;
+    private bool _uninstallSortDescending;
     private string? _latestReleaseUrl;
     private List<InstalledSoftwareItem> _allInstalledSoftware = [];
     private readonly ObservableCollection<InstalledSoftwareItem> _filteredInstalledSoftware = [];
@@ -811,6 +812,26 @@ public partial class MainWindow : Window
         }
     }
 
+    private void UpdateUninstallSortDirButton()
+    {
+        if (BtnUninstallSortDir is null) return;
+        var tag = (CmbUninstallSort.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "name";
+        BtnUninstallSortDir.Content = (tag, _uninstallSortDescending) switch
+        {
+            ("name", false) => "A → Z ▴",
+            ("name", true) => "Z → A ▾",
+            ("size", true) => "大 → 小 ▾",
+            ("size", false) => "小 → 大 ▴",
+            ("date", true) => "新 → 舊 ▾",
+            ("date", false) => "舊 → 新 ▴",
+            ("lastused", true) => "最近 → 最久 ▾",
+            ("lastused", false) => "最久 → 最近 ▴",
+            ("advice", true) => "建議移除優先 ▾",
+            ("advice", false) => "核心保留優先 ▴",
+            _ => _uninstallSortDescending ? "降冪 ▾" : "升冪 ▴"
+        };
+    }
+
     private void ApplyInstalledSoftwareFilterAndSort()
     {
         if (TxtUninstallSearch is null) return;
@@ -818,18 +839,32 @@ public partial class MainWindow : Window
         TxtUninstallPlaceholder.Visibility = string.IsNullOrEmpty(keyword) ? Visibility.Visible : Visibility.Collapsed;
 
         IEnumerable<InstalledSoftwareItem> query = _allInstalledSoftware;
+        if (ChkOnlySuggestedRemove.IsChecked == true)
+            query = query.Where(i => i.IsSuggestedToReview);
+
         if (!string.IsNullOrEmpty(keyword))
         {
             query = query.Where(i =>
                 i.DisplayName.Contains(keyword, StringComparison.OrdinalIgnoreCase) ||
-                i.Publisher.Contains(keyword, StringComparison.OrdinalIgnoreCase));
+                i.Publisher.Contains(keyword, StringComparison.OrdinalIgnoreCase) ||
+                i.AdviceBadgeLabel.Contains(keyword, StringComparison.OrdinalIgnoreCase));
         }
 
         var sortTag = (CmbUninstallSort.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "name";
-        query = sortTag switch
+        UpdateUninstallSortDirButton();
+
+        query = (sortTag, _uninstallSortDescending) switch
         {
-            "size" => query.OrderByDescending(i => i.EstimatedSizeKb).ThenBy(i => i.DisplayName),
-            "date" => query.OrderByDescending(i => i.InstallDateRaw).ThenBy(i => i.DisplayName),
+            ("name", false) => query.OrderBy(i => i.DisplayName, StringComparer.CurrentCultureIgnoreCase),
+            ("name", true) => query.OrderByDescending(i => i.DisplayName, StringComparer.CurrentCultureIgnoreCase),
+            ("size", true) => query.OrderByDescending(i => i.EstimatedSizeKb).ThenBy(i => i.DisplayName),
+            ("size", false) => query.OrderBy(i => i.EstimatedSizeKb <= 0 ? long.MaxValue : i.EstimatedSizeKb).ThenBy(i => i.DisplayName),
+            ("date", true) => query.OrderByDescending(i => i.InstallDateRaw).ThenBy(i => i.DisplayName),
+            ("date", false) => query.OrderBy(i => string.IsNullOrEmpty(i.InstallDateRaw) ? "99999999" : i.InstallDateRaw).ThenBy(i => i.DisplayName),
+            ("lastused", true) => query.OrderByDescending(i => i.LastUsedTime ?? DateTime.MinValue).ThenBy(i => i.DisplayName),
+            ("lastused", false) => query.OrderBy(i => i.LastUsedTime.HasValue ? 0 : 1).ThenBy(i => i.LastUsedTime ?? DateTime.MaxValue).ThenBy(i => i.DisplayName),
+            ("advice", true) => query.OrderByDescending(i => i.RemovalPriority).ThenByDescending(i => i.EstimatedSizeKb).ThenBy(i => i.DisplayName),
+            ("advice", false) => query.OrderBy(i => i.RemovalPriority).ThenBy(i => i.DisplayName),
             _ => query.OrderBy(i => i.DisplayName, StringComparer.CurrentCultureIgnoreCase)
         };
 
@@ -838,9 +873,10 @@ public partial class MainWindow : Window
         foreach (var item in result)
             _filteredInstalledSoftware.Add(item);
 
-        TxtUninstallCount.Text = string.IsNullOrEmpty(keyword)
-            ? $"共 {result.Count} 款軟體"
-            : $"符合 {result.Count} / {_allInstalledSoftware.Count} 款";
+        int suggestedTotal = _allInstalledSoftware.Count(i => i.IsSuggestedToReview);
+        TxtUninstallCount.Text = (string.IsNullOrEmpty(keyword) && ChkOnlySuggestedRemove.IsChecked != true)
+            ? $"共 {result.Count} 款軟體（其中 {suggestedTotal} 款標記為建議檢視／移除）"
+            : $"顯示 {result.Count} / {_allInstalledSoftware.Count} 款軟體";
     }
 
     private async void BtnReloadInstalledApps_Click(object sender, RoutedEventArgs e) =>
@@ -850,6 +886,24 @@ public partial class MainWindow : Window
         ApplyInstalledSoftwareFilterAndSort();
 
     private void CmbUninstallSort_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        var tag = (CmbUninstallSort.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "name";
+        // 切換類別時套用最直覺的預設方向（名稱預設 A→Z，其餘預設降冪）
+        _uninstallSortDescending = tag != "name";
+        UpdateUninstallSortDirButton();
+        if (_installedAppsLoaded)
+            ApplyInstalledSoftwareFilterAndSort();
+    }
+
+    private void BtnUninstallSortDir_Click(object sender, RoutedEventArgs e)
+    {
+        _uninstallSortDescending = !_uninstallSortDescending;
+        UpdateUninstallSortDirButton();
+        if (_installedAppsLoaded)
+            ApplyInstalledSoftwareFilterAndSort();
+    }
+
+    private void ChkOnlySuggestedRemove_Changed(object sender, RoutedEventArgs e)
     {
         if (_installedAppsLoaded)
             ApplyInstalledSoftwareFilterAndSort();

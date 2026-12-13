@@ -452,16 +452,28 @@ public sealed class InstalledSoftwareItem
     public required string DisplayVersion { get; init; }
     public required string InstallDateRaw { get; init; }
     public required string InstallDateFormatted { get; init; }
+    public DateTime? LastUsedTime { get; init; }
     public long EstimatedSizeKb { get; init; }
     public required string InstallLocation { get; init; }
     public required string UninstallCommand { get; init; }
     public required string ScopeLabel { get; init; }
 
+    // 智慧移除建議（2=建議移除, 1=可考慮移除, 0=一般, -1=核心保留）
+    public int RemovalPriority { get; init; }
+    public required string AdviceBadgeLabel { get; init; }
+    public required string AdviceBadgeColor { get; init; }
+    public required string AdviceReason { get; init; }
+
+    public bool HasAdviceBadge => !string.IsNullOrWhiteSpace(AdviceBadgeLabel);
+    public bool IsSuggestedToReview => RemovalPriority >= 1;
     public bool HasInstallLocation => !string.IsNullOrWhiteSpace(InstallLocation) && System.IO.Directory.Exists(InstallLocation);
     public string SizeFormatted => EstimatedSizeKb > 0 ? CleanupItem.FormatBytes(EstimatedSizeKb * 1024L) : "-";
+    public string LastUsedFormatted => LastUsedTime.HasValue ? LastUsedTime.Value.ToString("yyyy-MM-dd HH:mm") : "尚無開啟紀錄";
+    public string LastUsedShort => LastUsedTime.HasValue ? $"開啟 {LastUsedTime.Value:yyyy-MM-dd}" : "尚無紀錄";
     public string MetaLine => $"{(string.IsNullOrWhiteSpace(Publisher) ? "未知發行商" : Publisher)}・v{(string.IsNullOrWhiteSpace(DisplayVersion) ? "-" : DisplayVersion)}・{InstallDateFormatted}";
     public string FullTooltip =>
-        $"軟體名稱：{DisplayName}\n" +
+        $"【評估建議】{(HasAdviceBadge ? AdviceBadgeLabel : "一般軟體")}：{AdviceReason}\n\n" +
+        $"上次開啟：{LastUsedFormatted}\n" +
         $"發行商：{(string.IsNullOrWhiteSpace(Publisher) ? "未標示" : Publisher)}\n" +
         $"版本：{(string.IsNullOrWhiteSpace(DisplayVersion) ? "未標示" : DisplayVersion)}\n" +
         $"安裝日期：{InstallDateFormatted}\n" +
