@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
 
@@ -137,8 +136,8 @@ public static class SystemDetailService
             usedCommit = Math.Round((mem.ullTotalPageFile - mem.ullAvailPageFile) / gb, 2);
         }
 
-        // 依程序名稱加總（像 Chrome / Edge 多分頁合併顯示更直覺，同時保留最大 PID）
-        var grouped = new Dictionary<string, (int Pid, long Bytes, int Count)>(StringComparer.OrdinalIgnoreCase);
+        // 依程序名稱加總（像 Chrome / Edge 多分頁合併顯示更直覺，同時保留記憶體佔用最高的 PID）
+        var grouped = new Dictionary<string, (int Pid, long MaxWs, long TotalBytes, int Count)>(StringComparer.OrdinalIgnoreCase);
         foreach (var proc in Process.GetProcesses())
         {
             try
@@ -148,11 +147,13 @@ public static class SystemDetailService
                 var name = proc.ProcessName;
                 if (grouped.TryGetValue(name, out var existing))
                 {
-                    grouped[name] = (existing.Pid, existing.Bytes + ws, existing.Count + 1);
+                    int bestPid = ws > existing.MaxWs ? proc.Id : existing.Pid;
+                    long bestMaxWs = ws > existing.MaxWs ? ws : existing.MaxWs;
+                    grouped[name] = (bestPid, bestMaxWs, existing.TotalBytes + ws, existing.Count + 1);
                 }
                 else
                 {
-                    grouped[name] = (proc.Id, ws, 1);
+                    grouped[name] = (proc.Id, ws, ws, 1);
                 }
             }
             catch
@@ -166,11 +167,11 @@ public static class SystemDetailService
         }
 
         var top = grouped
-            .OrderByDescending(kv => kv.Value.Bytes)
+            .OrderByDescending(kv => kv.Value.TotalBytes)
             .Take(15)
             .Select(kv =>
             {
-                double memMb = Math.Round(kv.Value.Bytes / mb, 1);
+                double memMb = Math.Round(kv.Value.TotalBytes / mb, 1);
                 string displayName = kv.Value.Count > 1 ? $"{kv.Key} ({kv.Value.Count} 個程序)" : kv.Key;
                 string memText = memMb >= 1024 ? $"{memMb / 1024.0:0.00} GB" : $"{memMb:0.0} MB";
                 return new ProcessMemoryInfo(
@@ -184,50 +185,5 @@ public static class SystemDetailService
             .ToList();
 
         return new RamDetailReport(totalPhys, usedPhys, availPhys, usagePct, totalCommit, usedCommit, top);
-    }
-
-    public static List<DriveDetailInfo> GetAllDrivesDetail()
-    {
-        const double gb = 1024d * 1024d * 1024d;
-        var list = new List<DriveDetailInfo>();
-
-        foreach (var drive in DriveInfo.GetDrives())
-        {
-            try
-            {
-                if (!drive.IsReady) continue;
-                double total = Math.Round(drive.TotalSize / gb, 1);
-                double free = Math.Round(drive.AvailableFreeSpace / gb, 1);
-                double used = Math.Round((drive.TotalSize - drive.AvailableFreeSpace) / gb, 1);
-                int pct = drive.TotalSize > 0 ? (int)Math.Round((drive.TotalSize - drive.AvailableFreeSpace) * 100.0 / drive.TotalSize) : 0;
-
-                string barColor = pct >= 90 ? "#EF4444" : (pct >= 75 ? "#F59E0B" : "#10B981");
-                string typeLabel = drive.DriveType switch
-                {
-                    DriveType.Fixed => "本機硬碟 / SSD",
-                    DriveType.Removable => "外接隨身碟",
-                    DriveType.Network => "網路磁碟機",
-                    DriveType.CDRom => "光碟機",
-                    _ => drive.DriveType.ToString()
-                };
-
-                list.Add(new DriveDetailInfo(
-                    drive.Name,
-                    drive.VolumeLabel,
-                    drive.DriveFormat,
-                    typeLabel,
-                    total,
-                    used,
-                    free,
-                    pct,
-                    barColor));
-            }
-            catch
-            {
-                // skip inaccessible drive
-            }
-        }
-
-        return list;
     }
 }

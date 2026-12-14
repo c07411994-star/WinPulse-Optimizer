@@ -77,15 +77,18 @@ public static class ProcessRunner
 
                 // 非標準／筆電廠商自訂計畫（如 ASUS / MSI / Dell）則透過 Win32 Unicode API 讀取原始名稱
                 uint size = 0;
-                PowerReadFriendlyName(IntPtr.Zero, ref guid, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, ref size);
-                if (size > 0)
+                uint firstErr = PowerReadFriendlyName(IntPtr.Zero, ref guid, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, ref size);
+                // ERROR_SUCCESS (0) or ERROR_MORE_DATA (234)
+                if ((firstErr == 0 || firstErr == 234) && size > 0 && size <= 4096)
                 {
                     IntPtr buffer = Marshal.AllocHGlobal((int)size);
                     try
                     {
-                        if (PowerReadFriendlyName(IntPtr.Zero, ref guid, IntPtr.Zero, IntPtr.Zero, buffer, ref size) == 0)
+                        uint actualSize = size;
+                        if (PowerReadFriendlyName(IntPtr.Zero, ref guid, IntPtr.Zero, IntPtr.Zero, buffer, ref actualSize) == 0 &&
+                            actualSize > 0 && actualSize <= size)
                         {
-                            var friendly = Marshal.PtrToStringUni(buffer)?.Trim();
+                            var friendly = Marshal.PtrToStringUni(buffer, (int)(actualSize / 2)).TrimEnd('\0').Trim();
                             if (!string.IsNullOrWhiteSpace(friendly))
                                 return friendly;
                         }
@@ -135,7 +138,7 @@ public static class ProcessRunner
                 UseShellExecute = true,
                 Verb = "runas"
             };
-            Process.Start(psi);
+            using var _ = Process.Start(psi);
             return true;
         }
         catch
@@ -144,12 +147,27 @@ public static class ProcessRunner
         }
     }
 
+    private static void TryKillProcessTree(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+        }
+        catch
+        {
+            // ignore if process never started or already exited
+        }
+    }
+
     public static async Task<CommandResult> RunAsync(
         string fileName,
         string arguments,
         Action<string>? onOutputLine = null,
         CancellationToken cancellationToken = default,
-        bool useUtf8 = false)
+        bool useUtf8 = false,
+        bool useUnicode = false,
+        TimeSpan? timeout = null)
     {
         var psi = new ProcessStartInfo
         {
@@ -161,54 +179,65 @@ public static class ProcessRunner
             CreateNoWindow = true
         };
 
-        if (useUtf8)
+        if (useUnicode)
+        {
+            psi.StandardOutputEncoding = Encoding.Unicode;
+            psi.StandardErrorEncoding = Encoding.Unicode;
+        }
+        else if (useUtf8)
         {
             psi.StandardOutputEncoding = Encoding.UTF8;
             psi.StandardErrorEncoding = Encoding.UTF8;
         }
 
         using var process = new Process { StartInfo = psi };
+        using var linkedCts = timeout.HasValue && timeout.Value > TimeSpan.Zero
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
+            : null;
+        if (linkedCts is not null && timeout.HasValue)
+            linkedCts.CancelAfter(timeout.Value);
+        var effectiveCt = linkedCts?.Token ?? cancellationToken;
 
         try
         {
             process.Start();
 
-            Task<string> outTask = useUtf8
-                ? ReadUtf8LinesAsync(process.StandardOutput, onOutputLine, isErr: false, cancellationToken)
-                : ReadOemLinesAsync(process.StandardOutput.BaseStream, onOutputLine, isErr: false, cancellationToken);
+            bool useReader = useUnicode || useUtf8;
+            Task<string> outTask = useReader
+                ? ReadEncodedLinesAsync(process.StandardOutput, onOutputLine, isErr: false, effectiveCt)
+                : ReadOemLinesAsync(process.StandardOutput.BaseStream, onOutputLine, isErr: false, effectiveCt);
 
-            Task<string> errTask = useUtf8
-                ? ReadUtf8LinesAsync(process.StandardError, onOutputLine, isErr: true, cancellationToken)
-                : ReadOemLinesAsync(process.StandardError.BaseStream, onOutputLine, isErr: true, cancellationToken);
+            Task<string> errTask = useReader
+                ? ReadEncodedLinesAsync(process.StandardError, onOutputLine, isErr: true, effectiveCt)
+                : ReadOemLinesAsync(process.StandardError.BaseStream, onOutputLine, isErr: true, effectiveCt);
 
-            await Task.WhenAll(outTask, errTask, process.WaitForExitAsync(cancellationToken));
+            await Task.WhenAll(outTask, errTask, process.WaitForExitAsync(effectiveCt));
             return new CommandResult(process.ExitCode, outTask.Result.Trim(), errTask.Result.Trim());
         }
         catch (OperationCanceledException)
         {
-            try
-            {
-                if (!process.HasExited)
-                    process.Kill(entireProcessTree: true);
-            }
-            catch { /* ignore */ }
+            TryKillProcessTree(process);
+            if (!cancellationToken.IsCancellationRequested && timeout.HasValue)
+                return new CommandResult(-1, string.Empty, $"命令執行逾時（超過 {(int)Math.Ceiling(timeout.Value.TotalSeconds)} 秒），已終止程序。");
             throw;
         }
         catch (Exception ex)
         {
+            TryKillProcessTree(process);
             return new CommandResult(-1, string.Empty, ex.Message);
         }
     }
 
-    private static async Task<string> ReadUtf8LinesAsync(
+    private static async Task<string> ReadEncodedLinesAsync(
         StreamReader reader,
         Action<string>? onOutputLine,
         bool isErr,
         CancellationToken ct)
     {
         var sb = new StringBuilder();
-        while (await reader.ReadLineAsync(ct) is { } line)
+        while (await reader.ReadLineAsync(ct) is { } rawLine)
         {
+            var line = rawLine.Contains('\0') ? rawLine.Replace("\0", string.Empty) : rawLine;
             sb.AppendLine(line);
             if (!string.IsNullOrWhiteSpace(line))
                 onOutputLine?.Invoke(isErr ? $"[STDERR] {line}" : line);
@@ -235,7 +264,7 @@ public static class ProcessRunner
                 if (b == '\n' || b == '\r')
                 {
                     if (lineBuf.Length == 0) continue;
-                    var line = DecodeOemBytes(lineBuf.ToArray()).TrimEnd('\r', '\0');
+                    var line = DecodeOemBytes(lineBuf.ToArray()).Replace("\0", string.Empty).TrimEnd('\r');
                     lineBuf.SetLength(0);
                     sb.AppendLine(line);
                     if (!string.IsNullOrWhiteSpace(line))
@@ -250,7 +279,7 @@ public static class ProcessRunner
 
         if (lineBuf.Length > 0)
         {
-            var tail = DecodeOemBytes(lineBuf.ToArray()).TrimEnd('\r', '\0');
+            var tail = DecodeOemBytes(lineBuf.ToArray()).Replace("\0", string.Empty).TrimEnd('\r');
             sb.AppendLine(tail);
             if (!string.IsNullOrWhiteSpace(tail))
                 onOutputLine?.Invoke(isErr ? $"[STDERR] {tail}" : tail);
@@ -262,7 +291,8 @@ public static class ProcessRunner
     public static async Task<CommandResult> RunPowerShellAsync(
         string script,
         Action<string>? onOutputLine = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        TimeSpan? timeout = null)
     {
         // 避免使用容易被防毒軟體啟發式誤報的 -EncodedCommand / -ExecutionPolicy Bypass，改用標準管線輸入
         var psi = new ProcessStartInfo
@@ -280,31 +310,38 @@ public static class ProcessRunner
         };
 
         using var process = new Process { StartInfo = psi };
+        using var linkedCts = timeout.HasValue && timeout.Value > TimeSpan.Zero
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
+            : null;
+        if (linkedCts is not null && timeout.HasValue)
+            linkedCts.CancelAfter(timeout.Value);
+        var effectiveCt = linkedCts?.Token ?? cancellationToken;
+
         try
         {
             process.Start();
-            await process.StandardInput.WriteLineAsync("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8");
-            await process.StandardInput.WriteLineAsync(script);
+
+            // 先啟動 stdout / stderr 讀取任務，再寫入 stdin，避免輸出緩衝滿導致管線死鎖
+            var outTask = ReadEncodedLinesAsync(process.StandardOutput, onOutputLine, isErr: false, effectiveCt);
+            var errTask = ReadEncodedLinesAsync(process.StandardError, onOutputLine, isErr: true, effectiveCt);
+
+            await process.StandardInput.WriteLineAsync("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8".AsMemory(), effectiveCt);
+            await process.StandardInput.WriteLineAsync(script.AsMemory(), effectiveCt);
             process.StandardInput.Close();
 
-            var outTask = ReadUtf8LinesAsync(process.StandardOutput, onOutputLine, isErr: false, cancellationToken);
-            var errTask = ReadUtf8LinesAsync(process.StandardError, onOutputLine, isErr: true, cancellationToken);
-
-            await Task.WhenAll(outTask, errTask, process.WaitForExitAsync(cancellationToken));
+            await Task.WhenAll(outTask, errTask, process.WaitForExitAsync(effectiveCt));
             return new CommandResult(process.ExitCode, outTask.Result.Trim(), errTask.Result.Trim());
         }
         catch (OperationCanceledException)
         {
-            try
-            {
-                if (!process.HasExited)
-                    process.Kill(entireProcessTree: true);
-            }
-            catch { /* ignore */ }
+            TryKillProcessTree(process);
+            if (!cancellationToken.IsCancellationRequested && timeout.HasValue)
+                return new CommandResult(-1, string.Empty, $"PowerShell 腳本執行逾時（超過 {(int)Math.Ceiling(timeout.Value.TotalSeconds)} 秒），已終止程序。");
             throw;
         }
         catch (Exception ex)
         {
+            TryKillProcessTree(process);
             return new CommandResult(-1, string.Empty, ex.Message);
         }
     }

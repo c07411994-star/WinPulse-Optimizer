@@ -5,9 +5,42 @@ namespace WinPulseOptimizer.Services;
 
 public sealed class WingetUpdateService
 {
-    private static readonly Regex WingetRowRegex = new(
+    private const int ExitCodeRebootRequired = 3010;
+
+    // Primary matcher: standard multi-space column separation
+    private static readonly Regex WingetRowStrictRegex = new(
         @"^(?<name>.+?)\s{2,}(?<id>[A-Za-z0-9][A-Za-z0-9\.\-\+_]+)\s+(?<ver>(?:<\s*)?[^\s]+)\s+(?<avail>[^\s]+)\s+(?<src>winget|msstore)\s*$",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    // Fallback matcher: handles long/CJK names truncated with '…' or CJK column misalignment leaving a single space before Id
+    private static readonly Regex WingetRowFallbackRegex = new(
+        @"^(?<name>.+?)(?:(?<=…)\s+(?<id>[A-Za-z0-9][A-Za-z0-9\.\-\+_]+)|\s+(?<id>[A-Za-z0-9][A-Za-z0-9\.\-\+_]*\.[A-Za-z0-9\.\-\+_]+|[A-Z0-9]{10,14}))\s+(?<ver>(?:<\s*)?[^\s]+)\s+(?<avail>[^\s]+)\s+(?<src>winget|msstore)\s*$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly string[] FooterStopMarkers =
+    [
+        "upgrades available",
+        "upgrade available",
+        "explicit targeting",
+        "cannot be determined",
+        "have pins",
+        "可用的升級",
+        "需要明確",
+        "明確鎖定",
+        "明確指定",
+        "無法判斷",
+        "已釘選"
+    ];
+
+    private static bool IsFooterOrSecondarySectionLine(string line)
+    {
+        foreach (var marker in FooterStopMarkers)
+        {
+            if (line.Contains(marker, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
 
     public async Task<(bool Available, List<WingetAppItem> Apps)> ScanUpgradesAsync(
         Action<string>? log = null,
@@ -34,14 +67,22 @@ public sealed class WingetUpdateService
         foreach (var raw in lines)
         {
             var line = raw.TrimEnd();
-            if (line.StartsWith("---"))
+            if (line.StartsWith("---", StringComparison.Ordinal))
             {
+                // A second separator indicates a secondary table (e.g., explicit-targeting/pinned packages) -> stop
+                if (afterSeparator)
+                    break;
                 afterSeparator = true;
                 continue;
             }
             if (!afterSeparator) continue;
 
-            var match = WingetRowRegex.Match(line);
+            if (IsFooterOrSecondarySectionLine(line))
+                break;
+
+            var match = WingetRowStrictRegex.Match(line);
+            if (!match.Success)
+                match = WingetRowFallbackRegex.Match(line);
             if (!match.Success) continue;
 
             var name = match.Groups["name"].Value.Trim();
@@ -92,10 +133,12 @@ public sealed class WingetUpdateService
             double pct = list.Count > 0 ? (index - 1) * 100.0 / list.Count : 0;
             onProgress?.Invoke(pct, $"正在更新 ({index}/{list.Count})：{app.Name}");
 
+            var sourceArg = string.IsNullOrWhiteSpace(app.Source) ? "" : $" --source \"{app.Source}\"";
+
             if (dryRun)
             {
                 app.StatusText = "模擬更新完成";
-                log?.Invoke($"[模擬預覽] 將執行 winget upgrade --id {app.PackageId}（{app.CurrentVersion} → {app.AvailableVersion}）");
+                log?.Invoke($"[模擬預覽] 將執行 winget upgrade --id \"{app.PackageId}\" --exact{sourceArg}（{app.CurrentVersion} → {app.AvailableVersion}）");
                 updated++;
                 continue;
             }
@@ -106,23 +149,26 @@ public sealed class WingetUpdateService
             {
                 var res = await ProcessRunner.RunAsync(
                     "winget.exe",
-                    $"upgrade --id \"{app.PackageId}\" --exact --silent --accept-package-agreements --accept-source-agreements",
+                    $"upgrade --id \"{app.PackageId}\" --exact{sourceArg} --silent --accept-package-agreements --accept-source-agreements",
                     log,
                     cancellationToken: ct,
                     useUtf8: true);
 
-                if (res.Success)
+                bool rebootRequired = res.ExitCode == ExitCodeRebootRequired;
+                if (res.Success || rebootRequired)
                 {
-                    app.StatusText = "✔ 已更新";
+                    app.StatusText = rebootRequired ? "✔ 已更新（需重開機）" : "✔ 已更新";
                     app.IsSelected = false;
                     updated++;
-                    log?.Invoke($"[完成] {app.Name} 已更新至 {app.AvailableVersion}。");
+                    log?.Invoke(rebootRequired
+                        ? $"[完成] {app.Name} 已更新至 {app.AvailableVersion}（系統回報 3010，重新開機後生效）。"
+                        : $"[完成] {app.Name} 已更新至 {app.AvailableVersion}。");
                 }
                 else
                 {
                     app.StatusText = "更新略過/失敗";
                     failed++;
-                    log?.Invoke($"[略過] {app.Name} 靜默更新未完成（可能程式開啟中或需手動安裝）。");
+                    log?.Invoke($"[略過] {app.Name} 靜默更新未完成（代碼 {res.ExitCode}，可能程式開啟中或需手動安裝）。");
                 }
             }
             catch (OperationCanceledException)

@@ -101,19 +101,22 @@ public sealed class DebloatService
 
         foreach (var item in items)
         {
-            item.IsInstalled = installedSet.Contains(item.PackagePattern) ||
-                               installedSet.Any(p => p.StartsWith(item.PackagePattern, StringComparison.OrdinalIgnoreCase));
-            item.IsSelected = item.IsInstalled && item.RecommendedRemove;
+            bool installed = installedSet.Contains(item.PackagePattern) ||
+                             installedSet.Any(p => p.StartsWith(item.PackagePattern, StringComparison.OrdinalIgnoreCase));
+            item.IsInstalled = installed;
+            item.IsSelected = installed && item.RecommendedRemove;
         }
 
-        var count = items.Count(i => i.IsInstalled);
+        var count = items.Count(i => i.IsInstalled == true);
         log?.Invoke($"已掃描內建 UWP 應用程式，偵測到 {count} 個可選移除項目。");
     }
 
     public async Task<int> RemoveSelectedAsync(IEnumerable<BloatwareAppItem> selectedItems, bool dryRun, Action<string>? log = null)
     {
         int removed = 0;
-        foreach (var app in selectedItems.Where(a => a.IsSelected && a.IsInstalled))
+        var targets = selectedItems.Where(a => a.IsSelected && a.IsInstalled == true).ToList();
+
+        foreach (var app in targets)
         {
             if (dryRun)
             {
@@ -122,11 +125,34 @@ public sealed class DebloatService
                 continue;
             }
 
-            var safeName = app.PackagePattern.Replace("'", "");
-            var script = $"Get-AppxPackage -Name '*{safeName}*' | Remove-AppxPackage -ErrorAction SilentlyContinue";
+            var safeName = app.PackagePattern.Replace("'", "''");
+            var script = $@"
+try {{
+    $pkgs = @(Get-AppxPackage -Name '*{safeName}*' -ErrorAction Stop)
+    if ($pkgs.Count -eq 0) {{
+        Write-Output 'ALREADY_ABSENT'
+        exit 0
+    }}
+    $pkgs | Remove-AppxPackage -ErrorAction Stop
+    $remaining = @(Get-AppxPackage -Name '*{safeName}*' -ErrorAction SilentlyContinue)
+    if ($remaining.Count -eq 0) {{
+        Write-Output 'REMOVED_OK'
+        exit 0
+    }} else {{
+        Write-Error '套件移除後仍存在於系統中。'
+        exit 1
+    }}
+}} catch {{
+    Write-Error $_.Exception.Message
+    exit 1
+}}";
             log?.Invoke($"正在移除 {app.DisplayName}...");
             var res = await ProcessRunner.RunPowerShellAsync(script);
-            if (res.Success)
+            bool confirmedGone = res.Success &&
+                (res.StdOut.Contains("REMOVED_OK", StringComparison.Ordinal) ||
+                 res.StdOut.Contains("ALREADY_ABSENT", StringComparison.Ordinal));
+
+            if (confirmedGone)
             {
                 app.IsInstalled = false;
                 app.IsSelected = false;
@@ -135,7 +161,7 @@ public sealed class DebloatService
             }
             else
             {
-                log?.Invoke($"[略過] 無法移除 {app.DisplayName}：{res.StdErr}");
+                log?.Invoke($"[失敗] 無法移除 {app.DisplayName}：{res.StdErr} {res.StdOut}".Trim());
             }
         }
         return removed;

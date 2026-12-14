@@ -1,12 +1,12 @@
 <Window x:Class="WinPulseOptimizer.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="WinPulse v2.6.2 — Windows 一鍵系統優化工具"
+        Style="{StaticResource DarkWindowStyle}"
+        Title="WinPulse v2.7.0 — Windows 一鍵系統優化工具"
         Icon="pack://application:,,,/Assets/WinPulse.ico"
         Height="780" Width="1180"
         MinHeight="680" MinWidth="980"
-        WindowStartupLocation="CenterScreen"
-        Background="{StaticResource BgCanvas}">
+        WindowStartupLocation="CenterScreen">
     <Grid>
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="216"/>
@@ -22,10 +22,14 @@
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
-                <!-- 品牌識別 -->
-                <StackPanel Grid.Row="0" Margin="18,22,18,16">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Border Width="34" Height="34" CornerRadius="9" Margin="0,0,11,0">
+                <!-- 品牌識別（攜帶版徽章置於副標題列，避免超出 216px 側欄） -->
+                <StackPanel Grid.Row="0" Margin="18,22,16,16">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0" Width="34" Height="34" CornerRadius="9" Margin="0,0,11,0" VerticalAlignment="Center">
                             <Border.Background>
                                 <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
                                     <GradientStop Color="#0EA5E9" Offset="0"/>
@@ -34,19 +38,21 @@
                             </Border.Background>
                             <TextBlock Text="&#xE945;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="17" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="White"/>
                         </Border>
-                        <StackPanel VerticalAlignment="Center">
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="WinPulse" FontSize="17.5" FontWeight="Bold" Foreground="White"/>
-                                <Border Background="#15233D" BorderBrush="#233C63" BorderThickness="1" CornerRadius="4" Padding="5,1" Margin="7,0,0,0" VerticalAlignment="Center" Cursor="Hand" ToolTip="目前版本 v2.6.2（點擊檢查 GitHub 最新版本）" MouseLeftButtonUp="BtnCheckAppUpdate_Click">
-                                    <TextBlock Text="2.6.2" FontSize="10" FontWeight="SemiBold" Foreground="#38BDF8"/>
+                                <Border x:Name="VersionBadge" Background="#15233D" BorderBrush="#233C63" BorderThickness="1" CornerRadius="4" Padding="5,1" Margin="7,0,0,0" VerticalAlignment="Center" Cursor="Hand" ToolTip="目前版本 v2.7.0（點擊檢查 GitHub 最新版本）" MouseLeftButtonUp="BtnCheckAppUpdate_Click">
+                                    <TextBlock x:Name="TxtVersionBadge" Text="2.7.0" FontSize="10" FontWeight="SemiBold" Foreground="#38BDF8"/>
                                 </Border>
-                                <Border x:Name="PortableBadge" Visibility="Collapsed" Background="#132A24" BorderBrush="#10B981" BorderThickness="1" CornerRadius="4" Padding="5,1" Margin="5,0,0,0" VerticalAlignment="Center" ToolTip="目前為攜帶版模式：備份快照與維護紀錄均儲存於程式旁的 Data 資料夾，不殘留本機設定。">
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,0">
+                                <TextBlock Text="系統優化工具" FontSize="11" Foreground="#64748B" VerticalAlignment="Center"/>
+                                <Border x:Name="PortableBadge" Visibility="Collapsed" Background="#132A24" BorderBrush="#10B981" BorderThickness="1" CornerRadius="4" Padding="5,0.5" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="目前為攜帶版模式：備份快照與維護紀錄均儲存於程式旁的 Data 資料夾，不殘留本機設定。">
                                     <TextBlock Text="攜帶版" FontSize="9.5" FontWeight="SemiBold" Foreground="#34D399"/>
                                 </Border>
                             </StackPanel>
-                            <TextBlock Text="系統優化工具" FontSize="11" Foreground="#64748B" Margin="0,1,0,0"/>
                         </StackPanel>
-                    </StackPanel>
+                    </Grid>
                 </StackPanel>
 
                 <!-- 分組導覽（原生 Segoe Fluent 單色向量圖示） -->
@@ -70,29 +76,41 @@
                 <Border Grid.Row="2" BorderBrush="#1A2438" BorderThickness="0,1,0,0" Padding="14,12,14,14">
                     <StackPanel>
                         <Grid Margin="2,0,2,8">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="常駐系統匣" FontSize="12.5" Foreground="#CBD5E1" VerticalAlignment="Center"/>
                                 <Border Style="{StaticResource InfoTipBadge}" ToolTip="開啟後點擊視窗右上角 X 會縮小至右下角系統匣常駐監控；右鍵系統匣圖示可快速釋放記憶體或完全結束程式。">
-                                    <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </Border>
                             </StackPanel>
-                            <CheckBox x:Name="ChkMinimizeToTray" IsChecked="True" Style="{StaticResource ToggleSwitch}" HorizontalAlignment="Right" Checked="ChkMinimizeToTray_Changed" Unchecked="ChkMinimizeToTray_Changed"/>
+                            <CheckBox x:Name="ChkMinimizeToTray" Grid.Column="1" IsChecked="True" Style="{StaticResource ToggleSwitch}" Checked="ChkMinimizeToTray_Changed" Unchecked="ChkMinimizeToTray_Changed"/>
                         </Grid>
 
                         <Grid Margin="2,0,2,10">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="模擬預覽" FontSize="12.5" Foreground="#CBD5E1" VerticalAlignment="Center"/>
                                 <Border Style="{StaticResource InfoTipBadge}" ToolTip="開啟後所有優化與清理動作僅模擬執行並顯示預覽結果，不會實際修改系統。">
-                                    <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </Border>
                             </StackPanel>
-                            <CheckBox x:Name="ChkDryRun" Style="{StaticResource ToggleSwitch}" HorizontalAlignment="Right" Checked="ChkDryRun_Changed" Unchecked="ChkDryRun_Changed"/>
+                            <CheckBox x:Name="ChkDryRun" Grid.Column="1" Style="{StaticResource ToggleSwitch}" Checked="ChkDryRun_Changed" Unchecked="ChkDryRun_Changed"/>
                         </Grid>
 
                         <Border x:Name="AdminBadgeBorder" Background="#122721" BorderBrush="#10B981" BorderThickness="1" CornerRadius="8" Padding="10,7">
                             <Grid>
-                                <TextBlock x:Name="TxtAdminStatus" Text="● 系統管理員" FontSize="12" FontWeight="SemiBold" Foreground="#34D399" VerticalAlignment="Center"/>
-                                <Button x:Name="BtnElevate" Content="提權" Style="{StaticResource PrimaryButton}" Padding="9,3" FontSize="11" HorizontalAlignment="Right" Visibility="Collapsed" Click="BtnElevate_Click"/>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="TxtAdminStatus" Grid.Column="0" Text="● 系統管理員" FontSize="12" FontWeight="SemiBold" Foreground="#34D399" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                <Button x:Name="BtnElevate" Grid.Column="1" Content="提權" Style="{StaticResource PrimaryButton}" Padding="9,3" FontSize="11" Margin="6,0,0,0" Visibility="Collapsed" Click="BtnElevate_Click"/>
                             </Grid>
                         </Border>
                     </StackPanel>
@@ -100,22 +118,58 @@
             </Grid>
         </Border>
 
-        <!-- ==================== 右側主視區 + 底部精簡總結列 ==================== -->
+        <!-- ==================== 右側主視區 + 模擬預覽橫幅 + 底部精簡總結列 ==================== -->
         <Grid Grid.Column="1">
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" Padding="30,24,30,18">
+            <!-- 全域模擬預覽（Dry-Run）頂部提示橫幅 -->
+            <Border x:Name="DryRunBanner"
+                    Grid.Row="0"
+                    Visibility="{Binding IsChecked, ElementName=ChkDryRun, Converter={StaticResource BoolToVis}}"
+                    Background="#291E0F"
+                    BorderBrush="#B45309"
+                    BorderThickness="0,0,0,1"
+                    Padding="28,8">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0"
+                               Text="⚠ 模擬預覽模式已開啟 — 所有清理與優化動作僅列出步驟並試算結果，不會實際修改系統或刪除檔案。"
+                               FontSize="12.5"
+                               FontWeight="SemiBold"
+                               Foreground="#FDE68A"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                    <Button Grid.Column="1"
+                            Content="關閉模擬模式"
+                            Style="{StaticResource SecondaryButton}"
+                            Padding="10,3"
+                            FontSize="11.5"
+                            Margin="12,0,0,0"
+                            Click="BtnDisableDryRun_Click"/>
+                </Grid>
+            </Border>
+
+            <ScrollViewer x:Name="MainContentScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="30,24,30,18">
                 <Grid>
                     <!-- ==================== 分頁 1：系統總覽 ==================== -->
                     <StackPanel x:Name="PageDashboard" Visibility="Visible">
                         <!-- 自動檢查到新版本時才顯示的輕量更新通知橫幅 -->
                         <Border x:Name="UpdateBanner" Visibility="Collapsed" Background="#102542" BorderBrush="#0EA5E9" BorderThickness="1" CornerRadius="10" Padding="15,10" Margin="0,0,0,14">
                             <Grid>
-                                <TextBlock x:Name="TxtUpdateBannerMsg" Text="發現新版本！" FontSize="13" FontWeight="SemiBold" Foreground="#E0F2FE" VerticalAlignment="Center"/>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="TxtUpdateBannerMsg" Grid.Column="0" Text="發現新版本！" FontSize="13" FontWeight="SemiBold" Foreground="#E0F2FE" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,12,0" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                     <Button Content="前往下載新版" Style="{StaticResource PrimaryButton}" Padding="12,5" FontSize="12" Margin="0,0,8,0" Click="BtnOpenReleasePage_Click"/>
                                     <Button Content="暫時忽略" Style="{StaticResource SecondaryButton}" Padding="10,5" FontSize="12" Click="BtnDismissUpdateBanner_Click"/>
                                 </StackPanel>
@@ -123,64 +177,103 @@
                         </Border>
 
                         <Grid Margin="0,0,0,18">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="系統總覽" FontSize="23" FontWeight="Bold" Foreground="White"/>
                                 <Border Style="{StaticResource InfoTipBadge}" ToolTip="上方四張系統狀態卡片皆可直接點擊，檢視完整硬體規格、記憶體佔用排行、磁碟健康與最佳化明細。">
-                                    <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </Border>
                             </StackPanel>
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                 <Button x:Name="BtnToggleMiniMonitor" Content="懸浮監控" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="BtnToggleMiniMonitor_Click"/>
                                 <Button Content="重新整理" Style="{StaticResource SecondaryButton}" Click="BtnRefreshAll_Click"/>
                             </StackPanel>
                         </Grid>
 
-                        <!-- 4 張精簡互動 KPI 卡片（每卡只留最關鍵數值，點擊看完整詳情） -->
-                        <UniformGrid Columns="4" Margin="0,0,0,22">
-                            <Border Style="{StaticResource ClickableCardStyle}" Margin="0,0,10,0" Padding="18,15" ToolTip="點擊檢視完整作業系統、處理器、主機板與運作時間" MouseLeftButtonUp="CardOs_Click">
+                        <!-- 4 張精簡互動 KPI 卡片（等寬 4 欄 ＋ 對稱 12px 間距 ＋ 響應式縮放防裁切） -->
+                        <Grid Margin="0,0,0,22">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="12"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="12"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="12"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <Border Grid.Column="0" Style="{StaticResource ClickableCardStyle}" Padding="14,13" ToolTip="點擊檢視完整作業系統、處理器、主機板與運作時間" MouseLeftButtonUp="CardOs_Click">
                                 <StackPanel>
                                     <Grid>
-                                        <TextBlock Text="作業系統" FontSize="12" Foreground="{StaticResource TextSecondary}"/>
-                                        <TextBlock Text="↗" FontSize="12" Foreground="#475569" HorizontalAlignment="Right"/>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="作業系統" FontSize="12" Foreground="{StaticResource TextSecondary}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Grid.Column="1" Text="↗" FontSize="12" Foreground="#475569"/>
                                     </Grid>
-                                    <TextBlock x:Name="TxtOsName" Text="偵測中..." FontSize="15.5" FontWeight="Bold" Foreground="White" Margin="0,8,0,2" TextTrimming="CharacterEllipsis"/>
-                                    <TextBlock x:Name="TxtOsBuild" Text="Build ..." FontSize="11.5" Foreground="{StaticResource TextMuted}"/>
+                                    <TextBlock x:Name="TxtOsName" Text="偵測中..." FontSize="15" FontWeight="Bold" Foreground="White" Margin="0,8,0,2" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                    <TextBlock x:Name="TxtOsBuild" Text="Build ..." FontSize="11.5" Foreground="{StaticResource TextMuted}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                                 </StackPanel>
                             </Border>
-                            <Border Style="{StaticResource ClickableCardStyle}" Margin="5,0,5,0" Padding="18,15" ToolTip="點擊檢視記憶體佔用排行並一鍵釋放閒置記憶體" MouseLeftButtonUp="CardRam_Click">
+
+                            <Border Grid.Column="2" Style="{StaticResource ClickableCardStyle}" Padding="14,13" ToolTip="點擊檢視記憶體佔用排行並一鍵釋放閒置記憶體" MouseLeftButtonUp="CardRam_Click">
                                 <StackPanel>
                                     <Grid>
-                                        <TextBlock Text="記憶體" FontSize="12" Foreground="{StaticResource TextSecondary}"/>
-                                        <TextBlock Text="↗" FontSize="12" Foreground="#475569" HorizontalAlignment="Right"/>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="記憶體" FontSize="12" Foreground="{StaticResource TextSecondary}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Grid.Column="1" Text="↗" FontSize="12" Foreground="#475569"/>
                                     </Grid>
-                                    <TextBlock x:Name="TxtRamSummary" Text="-- / -- GB" FontSize="15.5" FontWeight="Bold" Foreground="White" Margin="0,8,0,8"/>
+                                    <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Height="22" Margin="0,7,0,7">
+                                        <TextBlock x:Name="TxtRamSummary" Text="-- / -- GB" FontSize="15" FontWeight="Bold" Foreground="White" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                    </Viewbox>
                                     <ProgressBar x:Name="BarRam" Value="0" Maximum="100" Height="4"/>
                                 </StackPanel>
                             </Border>
-                            <Border Style="{StaticResource ClickableCardStyle}" Margin="5,0,5,0" Padding="18,15" ToolTip="點擊檢視所有磁碟 SSD/HDD 狀態並智慧最佳化" MouseLeftButtonUp="CardDisk_Click">
+
+                            <Border Grid.Column="4" Style="{StaticResource ClickableCardStyle}" Padding="14,13" ToolTip="點擊檢視所有磁碟 SSD/HDD 狀態並智慧最佳化" MouseLeftButtonUp="CardDisk_Click">
                                 <StackPanel>
                                     <Grid>
-                                        <TextBlock Text="系統碟 (C:)" FontSize="12" Foreground="{StaticResource TextSecondary}"/>
-                                        <TextBlock Text="↗" FontSize="12" Foreground="#475569" HorizontalAlignment="Right"/>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="TxtSystemDriveTitle" Grid.Column="0" Text="系統碟 (C:)" FontSize="12" Foreground="{StaticResource TextSecondary}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Grid.Column="1" Text="↗" FontSize="12" Foreground="#475569"/>
                                     </Grid>
-                                    <TextBlock x:Name="TxtDiskSummary" Text="可用 -- GB" FontSize="15.5" FontWeight="Bold" Foreground="White" Margin="0,8,0,8"/>
+                                    <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Height="22" Margin="0,7,0,7">
+                                        <TextBlock x:Name="TxtDiskSummary" Text="可用 -- GB" FontSize="15" FontWeight="Bold" Foreground="White" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                    </Viewbox>
                                     <ProgressBar x:Name="BarDisk" Value="0" Maximum="100" Height="4" Foreground="{StaticResource AccentEmerald}"/>
                                 </StackPanel>
                             </Border>
-                            <Border Style="{StaticResource ClickableCardStyle}" Margin="10,0,0,0" Padding="18,15" ToolTip="點擊檢視各項安全優化狀態與可清理空間明細" MouseLeftButtonUp="CardOpt_Click">
+
+                            <Border Grid.Column="6" Style="{StaticResource ClickableCardStyle}" Padding="14,13" ToolTip="點擊檢視各項安全優化狀態與可清理空間明細" MouseLeftButtonUp="CardOpt_Click">
                                 <StackPanel>
                                     <Grid>
-                                        <TextBlock Text="優化 / 可清理" FontSize="12" Foreground="{StaticResource TextSecondary}"/>
-                                        <TextBlock Text="↗" FontSize="12" Foreground="#475569" HorizontalAlignment="Right"/>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="優化 / 可清理" FontSize="12" Foreground="{StaticResource TextSecondary}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Grid.Column="1" Text="↗" FontSize="12" Foreground="#475569"/>
                                     </Grid>
-                                    <TextBlock x:Name="TxtOptSummary" Text="0 / 0 項已啟用" FontSize="15.5" FontWeight="Bold" Foreground="#38BDF8" Margin="0,8,0,2"/>
-                                    <TextBlock x:Name="TxtCleanableSummary" Text="暫存掃描中..." FontSize="11.5" Foreground="#34D399"/>
+                                    <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Height="22" Margin="0,7,0,2">
+                                        <TextBlock x:Name="TxtOptSummary" Text="0 / 0 項已啟用" FontSize="15" FontWeight="Bold" Foreground="#38BDF8" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                    </Viewbox>
+                                    <TextBlock x:Name="TxtCleanableSummary" Text="暫存掃描中..." FontSize="11.5" Foreground="#34D399" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                                 </StackPanel>
                             </Border>
-                        </UniformGrid>
+                        </Grid>
 
                         <!-- 商業級極簡主控視覺卡（健康評分圓環 ＋ 一鍵安全優化） -->
-                        <Border CornerRadius="16" Padding="30,28" Margin="0,0,0,22" BorderBrush="#1E3A63" BorderThickness="1">
+                        <Border CornerRadius="16" Padding="28,26" Margin="0,0,0,22" BorderBrush="#1E3A63" BorderThickness="1">
                             <Border.Background>
                                 <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
                                     <GradientStop Color="#13233E" Offset="0"/>
@@ -201,10 +294,11 @@
                                         Background="#0B1324"
                                         BorderBrush="#10B981"
                                         BorderThickness="4"
-                                        Margin="0,0,28,0"
+                                        Margin="0,0,26,0"
                                         VerticalAlignment="Center"
                                         Cursor="Help"
                                         ToolTipService.InitialShowDelay="100"
+                                        ToolTipService.ShowDuration="20000"
                                         ToolTip="系統健康評分（綜合評估安全優化、磁碟健康、暫存清潔度與記憶體餘裕）">
                                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
                                         <TextBlock x:Name="TxtHealthScore" Text="--" FontSize="30" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center"/>
@@ -219,65 +313,72 @@
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <TextBlock Text="一鍵安全優化" FontSize="22" FontWeight="Bold" Foreground="White" VerticalAlignment="Center"/>
                                         <Border x:Name="HealthScoreTip" Style="{StaticResource InfoTipBadge}" ToolTip="自動依序執行：① 建立系統還原點與登錄檔快照 → ② 清理安全暫存 → ③ 套用「安全」等級隱私與效能微調 → ④ 整理閒置記憶體與清除 DNS 快取。所有變更均可一鍵完整復原。">
-                                            <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                         </Border>
                                     </StackPanel>
 
-                                    <StackPanel Orientation="Horizontal" Margin="0,6,0,18">
-                                        <TextBlock x:Name="TxtLiveCpuPct" Text="CPU --%" FontSize="12.5" FontWeight="SemiBold" Foreground="#38BDF8" Margin="0,0,14,0"/>
-                                        <TextBlock x:Name="TxtPowerPlanBrief" Text="電源計畫：偵測中..." FontSize="12.5" Foreground="#94A3B8" Margin="0,0,14,0"/>
-                                        <TextBlock x:Name="TxtCpuName" Text="" FontSize="12.5" Foreground="#64748B" TextTrimming="CharacterEllipsis" MaxWidth="260"/>
-                                    </StackPanel>
+                                    <Grid Margin="0,6,0,18">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="TxtLiveCpuPct" Grid.Column="0" Text="CPU --%" FontSize="12.5" FontWeight="SemiBold" Foreground="#38BDF8" Margin="0,0,14,0"/>
+                                        <TextBlock x:Name="TxtPowerPlanBrief" Grid.Column="1" Text="電源計畫：偵測中..." FontSize="12.5" Foreground="#94A3B8" Margin="0,0,14,0"/>
+                                        <TextBlock x:Name="TxtCpuName" Grid.Column="2" Text="" FontSize="12.5" Foreground="#64748B" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                    </Grid>
 
-                                    <StackPanel Orientation="Horizontal">
-                                        <Button x:Name="BtnOneClickOptimize" Content="立即執行安全優化" Style="{StaticResource PrimaryButton}" Padding="24,11" FontSize="14" Click="BtnOneClickOptimize_Click"/>
-                                        <Button x:Name="BtnRestoreLatest" Content="還原上次變更" Style="{StaticResource SecondaryButton}" Padding="16,11" Margin="10,0,0,0" Click="BtnRestoreLatest_Click"/>
-                                        <Button Content="建立還原點" Style="{StaticResource SecondaryButton}" Padding="16,11" Margin="10,0,0,0" Click="BtnCreateRestorePoint_Click"/>
-                                    </StackPanel>
+                                    <WrapPanel Orientation="Horizontal">
+                                        <Button x:Name="BtnOneClickOptimize" Content="立即執行安全優化" Style="{StaticResource PrimaryButton}" Padding="24,11" FontSize="14" Margin="0,0,10,6" Click="BtnOneClickOptimize_Click"/>
+                                        <Button x:Name="BtnRestoreLatest" Content="還原上次變更" Style="{StaticResource SecondaryButton}" Padding="16,11" Margin="0,0,10,6" Click="BtnRestoreLatest_Click"/>
+                                        <Button Content="建立還原點" Style="{StaticResource SecondaryButton}" Padding="16,11" Margin="0,0,0,6" Click="BtnCreateRestorePoint_Click"/>
+                                    </WrapPanel>
                                 </StackPanel>
                             </Grid>
                         </Border>
 
-                        <!-- 極簡單行常用動作列（取代冗餘大卡片） -->
-                        <Grid>
-                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button Content="釋放閒置記憶體" Style="{StaticResource SecondaryButton}" Padding="14,8" Margin="0,0,10,0" Click="BtnTrimMemory_Click"/>
-                                <Button Content="大檔案空間分析" Style="{StaticResource SecondaryButton}" Padding="14,8" Margin="0,0,10,0" Click="QuickLargeFilesBtn_Click"/>
-                                <Button Content="磁碟智慧最佳化" Style="{StaticResource SecondaryButton}" Padding="14,8" Margin="0,0,10,0" Click="QuickDiskOptBtn_Click"/>
-                                <Button Content="軟體更新與反安裝" Style="{StaticResource SecondaryButton}" Padding="14,8" Click="QuickUpdatesBtn_Click"/>
-                            </WrapPanel>
-                        </Grid>
+                        <!-- 極簡單行常用動作列 -->
+                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Content="釋放閒置記憶體" Style="{StaticResource SecondaryButton}" Padding="14,8" Margin="0,0,10,6" Click="BtnTrimMemory_Click"/>
+                            <Button Content="大檔案空間分析" Style="{StaticResource SecondaryButton}" Padding="14,8" Margin="0,0,10,6" Click="QuickLargeFilesBtn_Click"/>
+                            <Button Content="磁碟智慧最佳化" Style="{StaticResource SecondaryButton}" Padding="14,8" Margin="0,0,10,6" Click="QuickDiskOptBtn_Click"/>
+                            <Button Content="軟體更新與反安裝" Style="{StaticResource SecondaryButton}" Padding="14,8" Margin="0,0,0,6" Click="QuickUpdatesBtn_Click"/>
+                        </WrapPanel>
                     </StackPanel>
 
                     <!-- ==================== 分頁 2：空間清理 ==================== -->
                     <StackPanel x:Name="PageCleanup" Visibility="Collapsed">
                         <Grid Margin="0,0,0,14">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="空間清理" FontSize="23" FontWeight="Bold" Foreground="White"/>
                                 <Border Style="{StaticResource InfoTipBadge}" ToolTip="可清理系統與瀏覽器暫存檔、執行 WinSxS 系統更新元件深度清理，或掃描佔空間的前 25 大檔案。">
-                                    <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </Border>
                             </StackPanel>
-                            <TextBlock x:Name="TxtCleanupHeaderTotal" Text="" FontSize="13" Foreground="#38BDF8" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TxtCleanupHeaderTotal" Grid.Column="1" Text="" FontSize="13" Foreground="#38BDF8" VerticalAlignment="Center" Margin="10,0,0,0"/>
                         </Grid>
 
-                        <!-- 膠囊子分頁列 ＋ 右側動態操作按鈕（標準 Grid 對齊不重疊） -->
+                        <!-- 膠囊子分頁列 ＋ 右側動態操作按鈕（MinWidth=980 防碰撞 WrapPanel / 緊湊間距） -->
                         <Grid Margin="0,0,0,16">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <Border Background="{StaticResource BgInput}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="4" HorizontalAlignment="Left">
-                                <StackPanel Orientation="Horizontal">
-                                    <RadioButton x:Name="SubCleanTemp" Style="{StaticResource SubTabStyle}" GroupName="CleanSub" Content="暫存與快取" IsChecked="True" Checked="CleanSubTab_Checked"/>
-                                    <RadioButton x:Name="SubCleanWinSxS" Style="{StaticResource SubTabStyle}" GroupName="CleanSub" Content="WinSxS 深度清理" Checked="CleanSubTab_Checked"/>
-                                    <RadioButton x:Name="SubCleanLarge" Style="{StaticResource SubTabStyle}" GroupName="CleanSub" Content="大檔案分析" Checked="CleanSubTab_Checked"/>
-                                    <RadioButton x:Name="SubCleanDupEmpty" Style="{StaticResource SubTabStyle}" GroupName="CleanSub" Content="重複與空資料夾" Checked="CleanSubTab_Checked"/>
-                                </StackPanel>
+                            <Border Grid.Column="0" Background="{StaticResource BgInput}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="3" HorizontalAlignment="Left" Margin="0,0,10,0">
+                                <WrapPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="SubCleanTemp" Style="{StaticResource SubTabStyle}" Padding="10,6" GroupName="CleanSub" Content="暫存與快取" IsChecked="True" Checked="CleanSubTab_Checked"/>
+                                    <RadioButton x:Name="SubCleanWinSxS" Style="{StaticResource SubTabStyle}" Padding="10,6" GroupName="CleanSub" Content="WinSxS 深度清理" Checked="CleanSubTab_Checked"/>
+                                    <RadioButton x:Name="SubCleanLarge" Style="{StaticResource SubTabStyle}" Padding="10,6" GroupName="CleanSub" Content="大檔案分析" Checked="CleanSubTab_Checked"/>
+                                    <RadioButton x:Name="SubCleanDupEmpty" Style="{StaticResource SubTabStyle}" Padding="10,6" GroupName="CleanSub" Content="重複與空資料夾" Checked="CleanSubTab_Checked"/>
+                                </WrapPanel>
                             </Border>
-                            <StackPanel x:Name="ActionsCleanTemp" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                <Button Content="重新掃描" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="BtnScanCleanup_Click"/>
-                                <Button Content="清理勾選項目" Style="{StaticResource PrimaryButton}" Click="BtnRunCleanup_Click"/>
+                            <StackPanel x:Name="ActionsCleanTemp" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Content="重新掃描" Style="{StaticResource SecondaryButton}" Padding="12,7" Margin="0,0,6,0" Click="BtnScanCleanup_Click"/>
+                                <Button Content="清理勾選項目" Style="{StaticResource PrimaryButton}" Padding="13,7" Click="BtnRunCleanup_Click"/>
                             </StackPanel>
                         </Grid>
 
@@ -294,13 +395,17 @@
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
                                                 <CheckBox IsChecked="{Binding IsSelected}" Style="{StaticResource ToggleSwitch}" Margin="0,0,14,0"/>
-                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center"/>
-                                                    <Border Style="{StaticResource InfoTipBadge}" ToolTip="{Binding FullTooltip}">
-                                                        <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                <Grid Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="{Binding Title}" ToolTip="{Binding Title}" FontSize="14" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                    <Border Grid.Column="1" Style="{StaticResource InfoTipBadge}" ToolTip="{Binding FullTooltip}">
+                                                        <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                     </Border>
-                                                </StackPanel>
-                                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                                                </Grid>
+                                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
                                                     <TextBlock Text="{Binding StatusText}" FontSize="12" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" Margin="0,0,14,0"/>
                                                     <TextBlock Text="{Binding SizeFormatted}" FontSize="14.5" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" MinWidth="72" TextAlignment="Right"/>
                                                 </StackPanel>
@@ -316,13 +421,21 @@
                             <Border Style="{StaticResource CardStyle}" Padding="20">
                                 <StackPanel>
                                     <Grid>
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <TextBlock Text="WinSxS 系統元件存放區深度清理" FontSize="16" FontWeight="Bold" Foreground="White" VerticalAlignment="Center"/>
-                                            <Border Style="{StaticResource InfoTipBadge}" ToolTip="執行微軟官方 DISM /Online /Cleanup-Image /StartComponentCleanup，安全移除歷次 Windows Update 已被取代的舊版元件備份，常可釋放 2 GB ～ 10 GB 空間。需系統管理員權限，約需 2 ～ 5 分鐘。">
-                                                <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,12,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="WinSxS 系統元件存放區深度清理" FontSize="16" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                            <Border Grid.Column="1" Style="{StaticResource InfoTipBadge}" ToolTip="執行微軟官方 DISM /Online /Cleanup-Image /StartComponentCleanup，安全移除歷次 Windows Update 已被取代的舊版元件備份，常可釋放 2 GB ～ 10 GB 空間。需系統管理員權限，約需 2 ～ 5 分鐘。">
+                                                <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                             </Border>
-                                        </StackPanel>
-                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        </Grid>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal">
                                             <Button x:Name="BtnAnalyzeWinSxS" Content="分析可回收空間" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="BtnAnalyzeWinSxS_Click"/>
                                             <Button x:Name="BtnRunWinSxS" Content="開始執行清理" Style="{StaticResource PrimaryButton}" Padding="18,9" Click="BtnRunWinSxSCleanup_Click"/>
                                         </StackPanel>
@@ -339,13 +452,17 @@
                                             Padding="16,14">
                                         <StackPanel>
                                             <Grid Margin="0,0,0,8">
-                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                                                     <Border x:Name="WinSxSStagePill" Background="#13283D" BorderBrush="#0EA5E9" BorderThickness="1" CornerRadius="10" Padding="9,2" Margin="0,0,10,0">
                                                         <TextBlock x:Name="TxtWinSxSStage" Text="進行中" FontSize="11.5" FontWeight="SemiBold" Foreground="#38BDF8"/>
                                                     </Border>
                                                     <TextBlock x:Name="TxtWinSxSElapsed" Text="已耗時 00:00" FontSize="12" Foreground="#94A3B8" VerticalAlignment="Center"/>
                                                 </StackPanel>
-                                                <TextBlock x:Name="TxtWinSxSPercent" Text="0%" FontSize="18" FontWeight="Bold" Foreground="#38BDF8" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                <TextBlock x:Name="TxtWinSxSPercent" Grid.Column="1" Text="0%" FontSize="18" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center"/>
                                             </Grid>
 
                                             <ProgressBar x:Name="BarWinSxS" Height="8" Value="0" Maximum="100" Margin="0,0,0,10"/>
@@ -370,26 +487,26 @@
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <WrapPanel VerticalAlignment="Center">
-                                        <TextBlock Text="範圍" FontSize="13" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                        <ComboBox x:Name="CmbLargeScope" Width="250" Height="34" Margin="0,0,14,0" SelectedIndex="0">
+                                    <WrapPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0">
+                                        <TextBlock Text="範圍" FontSize="13" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,8,4"/>
+                                        <ComboBox x:Name="CmbLargeScope" MinWidth="260" Width="285" Height="34" Margin="0,0,14,4" SelectedIndex="0" ToolTip="{Binding SelectedItem.Content, RelativeSource={RelativeSource Self}}">
                                             <ComboBoxItem Content="使用者常用目錄（下載/桌面/文件/影片）" Tag="user_folders"/>
                                             <ComboBoxItem Content="整個系統碟 (C:\)" Tag="C:\"/>
                                         </ComboBox>
-                                        <TextBlock Text="門檻" FontSize="13" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                        <ComboBox x:Name="CmbLargeMinSize" Width="125" Height="34" SelectedIndex="1">
+                                        <TextBlock Text="門檻" FontSize="13" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,8,4"/>
+                                        <ComboBox x:Name="CmbLargeMinSize" Width="125" Height="34" Margin="0,0,0,4" SelectedIndex="1">
                                             <ComboBoxItem Content="50 MB 以上" Tag="50"/>
                                             <ComboBoxItem Content="100 MB 以上" Tag="100"/>
                                             <ComboBoxItem Content="500 MB 以上" Tag="500"/>
                                             <ComboBoxItem Content="1 GB 以上" Tag="1024"/>
                                         </ComboBox>
                                     </WrapPanel>
-                                    <Button Grid.Column="1" Content="開始掃描" Style="{StaticResource PrimaryButton}" Click="BtnScanLargeFiles_Click"/>
+                                    <Button Grid.Column="1" Content="開始掃描" Style="{StaticResource PrimaryButton}" VerticalAlignment="Center" Click="BtnScanLargeFiles_Click"/>
                                 </Grid>
                             </Border>
 
                             <Border x:Name="EmptyLargeFilesCard" Style="{StaticResource CardStyle}" Padding="16">
-                                <TextBlock Text="點擊「開始掃描」列出前 25 名大檔案，點擊列右側「開啟位置」即可自行檢視刪除。" FontSize="13" Foreground="{StaticResource TextSecondary}"/>
+                                <TextBlock x:Name="TxtEmptyLargeFiles" Text="點擊「開始掃描」列出前 25 名大檔案，點擊列右側「開啟位置」即可自行檢視刪除。" FontSize="13" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap"/>
                             </Border>
 
                             <ItemsControl x:Name="ListLargeFiles">
@@ -403,11 +520,14 @@
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
                                                 <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                                                    <TextBlock Text="{Binding FileName}" FontSize="13.5" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis"/>
-                                                    <TextBlock Text="{Binding DirectoryPath}" FontSize="11" Foreground="{StaticResource TextMuted}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                                                    <TextBlock Text="{Binding FileName}" ToolTip="{Binding FullPath}" FontSize="13.5" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock Text="{Binding DirectoryPath}" ToolTip="{Binding FullPath}" FontSize="11" Foreground="{StaticResource TextMuted}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
                                                 </StackPanel>
-                                                <TextBlock Grid.Column="1" Text="{Binding SizeFormatted}" FontSize="14.5" FontWeight="Bold" Foreground="#F59E0B" VerticalAlignment="Center" Margin="0,0,14,0"/>
-                                                <Button Grid.Column="2" Content="開啟位置" Style="{StaticResource SecondaryButton}" Padding="11,5" FontSize="12" Click="BtnRevealLargeFile_Click"/>
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,14,0">
+                                                    <TextBlock Text="{Binding SizeFormatted}" FontSize="14.5" FontWeight="Bold" Foreground="#F59E0B" HorizontalAlignment="Right"/>
+                                                    <TextBlock Text="{Binding LastModifiedFormatted}" FontSize="10.5" Foreground="{StaticResource TextMuted}" HorizontalAlignment="Right"/>
+                                                </StackPanel>
+                                                <Button Grid.Column="2" Content="開啟位置" Style="{StaticResource SecondaryButton}" Padding="11,5" FontSize="12" VerticalAlignment="Center" Click="BtnRevealLargeFile_Click"/>
                                             </Grid>
                                         </Border>
                                     </DataTemplate>
@@ -420,15 +540,24 @@
                             <Border Style="{StaticResource CardStyle}" Margin="0,0,0,12" Padding="14,12">
                                 <StackPanel>
                                     <Grid Margin="0,0,0,10">
-                                        <WrapPanel VerticalAlignment="Center">
-                                            <TextBlock Text="掃描目錄" FontSize="13" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                            <TextBlock x:Name="TxtDupScopeDisplay" Text="使用者常用目錄（下載/桌面/文件/圖片/影片）" FontSize="13" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="掃描目錄" FontSize="13" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                        <TextBlock x:Name="TxtDupScopeDisplay" Grid.Column="1" Text="使用者常用目錄（下載/桌面/文件/圖片/影片）" FontSize="13" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,10,0" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                                             <Button Content="選擇資料夾..." Style="{StaticResource SecondaryButton}" Padding="10,4" FontSize="12" Margin="0,0,6,0" Click="BtnPickDupFolder_Click"/>
                                             <Button Content="重設預設" Style="{StaticResource SecondaryButton}" Padding="10,4" FontSize="12" Click="BtnResetDupFolder_Click"/>
-                                        </WrapPanel>
+                                        </StackPanel>
                                     </Grid>
                                     <Grid>
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
                                             <TextBlock Text="重複檔門檻" FontSize="13" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                             <ComboBox x:Name="CmbDupMinSize" Width="115" Height="32" SelectedIndex="1">
                                                 <ComboBoxItem Content="5 MB 以上" Tag="5"/>
@@ -436,11 +565,11 @@
                                                 <ComboBoxItem Content="50 MB 以上" Tag="50"/>
                                                 <ComboBoxItem Content="100 MB 以上" Tag="100"/>
                                             </ComboBox>
-                                            <Border Style="{StaticResource InfoTipBadge}" ToolTip="採用「檔案大小 → 64KB 雜湊 → 完整 SHA-256」三階段精準比對，100% 確認內容完全相同才列出；自動保留原檔、僅勾選重複副本，刪除一律移至資源回收筒可隨時復原。">
-                                                <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            <Border Style="{StaticResource InfoTipBadge}" ToolTip="採用「檔案大小 → 64KB 雜湊 → 完整 SHA-256」三階段精準比對，自動排除硬連結與 OneDrive 雲端預留檔；自動保留原檔、僅勾選重複副本，刪除一律安全移至資源回收筒。">
+                                                <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                             </Border>
                                         </StackPanel>
-                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                             <Button Content="掃描重複大檔案" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0" Click="BtnScanDuplicates_Click"/>
                                             <Button Content="掃描空資料夾" Style="{StaticResource SecondaryButton}" Click="BtnScanEmptyFolders_Click"/>
                                         </StackPanel>
@@ -449,14 +578,18 @@
                             </Border>
 
                             <Border x:Name="EmptyDupHintCard" Style="{StaticResource CardStyle}" Padding="16">
-                                <TextBlock Text="點擊上方「掃描重複大檔案」或「掃描空資料夾」開始分析。所有清理動作均安全移至 Windows 資源回收筒。" FontSize="13" Foreground="{StaticResource TextSecondary}"/>
+                                <TextBlock x:Name="TxtEmptyDupHint" Text="點擊上方「掃描重複大檔案」或「掃描空資料夾」開始分析。所有清理動作均安全移至 Windows 資源回收筒。" FontSize="13" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap"/>
                             </Border>
 
                             <!-- 重複大檔案結果區 -->
                             <StackPanel x:Name="DupResultsSection" Visibility="Collapsed" Margin="0,0,0,16">
                                 <Grid Margin="0,0,0,8">
-                                    <TextBlock x:Name="TxtDupSummaryHeader" Text="重複大檔案" FontSize="14.5" FontWeight="SemiBold" Foreground="#38BDF8" VerticalAlignment="Center"/>
-                                    <Button Content="將勾選副本移至回收筒" Style="{StaticResource DangerButton}" HorizontalAlignment="Right" Padding="14,6" Click="BtnCleanDuplicates_Click"/>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="TxtDupSummaryHeader" Grid.Column="0" Text="重複大檔案" FontSize="14.5" FontWeight="SemiBold" Foreground="#38BDF8" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,10,0"/>
+                                    <Button Grid.Column="1" Content="將勾選副本移至回收筒" Style="{StaticResource DangerButton}" Padding="14,6" Click="BtnCleanDuplicates_Click"/>
                                 </Grid>
                                 <ItemsControl x:Name="ListDuplicateFiles">
                                     <ItemsControl.ItemTemplate>
@@ -470,12 +603,16 @@
                                                         <ColumnDefinition Width="Auto"/>
                                                     </Grid.ColumnDefinitions>
                                                     <CheckBox IsChecked="{Binding IsSelected}" Style="{StaticResource ToggleSwitch}" Margin="0,0,12,0"/>
-                                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
-                                                        <TextBlock Text="{Binding FileName}" FontSize="13.5" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                                        <Border Style="{StaticResource InfoTipBadge}" ToolTip="{Binding FullTooltip}">
-                                                            <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    <Grid Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Grid.Column="0" Text="{Binding FileName}" ToolTip="{Binding DuplicatePath}" FontSize="13.5" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                        <Border Grid.Column="1" Style="{StaticResource InfoTipBadge}" ToolTip="{Binding FullTooltip}">
+                                                            <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                         </Border>
-                                                    </StackPanel>
+                                                    </Grid>
                                                     <TextBlock Grid.Column="2" Text="{Binding SizeFormatted}" FontSize="14" FontWeight="Bold" Foreground="#F59E0B" VerticalAlignment="Center" Margin="0,0,12,0"/>
                                                     <Button Grid.Column="3" Content="開啟位置" Style="{StaticResource SecondaryButton}" Padding="10,4" FontSize="11.5" Click="BtnRevealDuplicate_Click"/>
                                                 </Grid>
@@ -488,8 +625,12 @@
                             <!-- 空資料夾結果區 -->
                             <StackPanel x:Name="EmptyFoldersSection" Visibility="Collapsed">
                                 <Grid Margin="0,0,0,8">
-                                    <TextBlock x:Name="TxtEmptyFolderHeader" Text="空資料夾" FontSize="14.5" FontWeight="SemiBold" Foreground="#34D399" VerticalAlignment="Center"/>
-                                    <Button Content="移除勾選空資料夾" Style="{StaticResource DangerButton}" HorizontalAlignment="Right" Padding="14,6" Click="BtnCleanEmptyFolders_Click"/>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="TxtEmptyFolderHeader" Grid.Column="0" Text="空資料夾" FontSize="14.5" FontWeight="SemiBold" Foreground="#34D399" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,10,0"/>
+                                    <Button Grid.Column="1" Content="移除勾選空資料夾" Style="{StaticResource DangerButton}" Padding="14,6" Click="BtnCleanEmptyFolders_Click"/>
                                 </Grid>
                                 <ItemsControl x:Name="ListEmptyFolders">
                                     <ItemsControl.ItemTemplate>
@@ -502,12 +643,16 @@
                                                         <ColumnDefinition Width="Auto"/>
                                                     </Grid.ColumnDefinitions>
                                                     <CheckBox IsChecked="{Binding IsSelected}" Style="{StaticResource ToggleSwitch}" Margin="0,0,12,0"/>
-                                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
-                                                        <TextBlock Text="{Binding FolderName}" FontSize="13.5" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center"/>
-                                                        <Border Style="{StaticResource InfoTipBadge}" ToolTip="{Binding FullTooltip}">
-                                                            <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    <Grid Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Grid.Column="0" Text="{Binding FolderName}" ToolTip="{Binding FullPath}" FontSize="13.5" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                        <Border Grid.Column="1" Style="{StaticResource InfoTipBadge}" ToolTip="{Binding FullTooltip}">
+                                                            <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                         </Border>
-                                                    </StackPanel>
+                                                    </Grid>
                                                     <Button Grid.Column="2" Content="開啟位置" Style="{StaticResource SecondaryButton}" Padding="10,4" FontSize="11.5" Click="BtnRevealEmptyFolder_Click"/>
                                                 </Grid>
                                             </Border>
@@ -523,91 +668,115 @@
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,14">
                             <TextBlock Text="效能與磁碟加速" FontSize="23" FontWeight="Bold" Foreground="White"/>
                             <Border Style="{StaticResource InfoTipBadge}" ToolTip="集中管理電源計畫、記憶體釋放、遊戲加速微調、SSD/HDD 智慧最佳化與開機啟動項目。">
-                                <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
                         </StackPanel>
 
                         <Grid Margin="0,0,0,16">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <Border Background="{StaticResource BgInput}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="4" HorizontalAlignment="Left">
+                            <Border Grid.Column="0" Background="{StaticResource BgInput}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="4" HorizontalAlignment="Left" Margin="0,0,10,0">
                                 <StackPanel Orientation="Horizontal">
                                     <RadioButton x:Name="SubPerfTweaks" Style="{StaticResource SubTabStyle}" GroupName="PerfSub" Content="電源與加速" IsChecked="True" Checked="PerfSubTab_Checked"/>
                                     <RadioButton x:Name="SubPerfDisk" Style="{StaticResource SubTabStyle}" GroupName="PerfSub" Content="磁碟最佳化" Checked="PerfSubTab_Checked"/>
                                     <RadioButton x:Name="SubPerfStartup" Style="{StaticResource SubTabStyle}" GroupName="PerfSub" Content="開機啟動項" Checked="PerfSubTab_Checked"/>
                                 </StackPanel>
                             </Border>
-                            <StackPanel x:Name="ActionsPerfDisk" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed">
+                            <StackPanel x:Name="ActionsPerfDisk" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
                                 <Button Content="重新偵測" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="BtnReloadDisks_Click"/>
                                 <Button Content="全部智慧最佳化" Style="{StaticResource PrimaryButton}" Click="BtnOptimizeAllDisks_Click"/>
                             </StackPanel>
-                            <StackPanel x:Name="ActionsPerfStartup" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed">
+                            <StackPanel x:Name="ActionsPerfStartup" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
                                 <Button Content="重新載入" Style="{StaticResource SecondaryButton}" Click="BtnReloadStartup_Click"/>
                             </StackPanel>
                         </Grid>
 
                         <!-- 子分頁 3-1：電源、記憶體與系統加速 -->
                         <StackPanel x:Name="PanelPerfTweaks" Visibility="Visible">
-                            <UniformGrid Columns="2" Margin="0,0,0,16">
-                                <Border Style="{StaticResource CardStyle}" Margin="0,0,7,0" Padding="16,14">
+                            <Grid Margin="0,0,0,16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="14"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+
+                                <!-- 電源計畫卡 -->
+                                <Border Grid.Column="0" Style="{StaticResource CardStyle}" Padding="16,14">
                                     <StackPanel>
-                                        <Grid Margin="0,0,0,10">
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Grid Margin="0,0,0,12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                                                 <TextBlock Text="電源計畫" FontSize="14.5" FontWeight="SemiBold" Foreground="White"/>
                                                 <Border Style="{StaticResource InfoTipBadge}" ToolTip="切換 Windows 電源效能模式。筆電日常建議平衡，桌機或遊戲可切換高效能或自動解鎖終極效能。">
-                                                    <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                 </Border>
                                             </StackPanel>
-                                            <TextBlock x:Name="TxtActivePowerPlan" Text="偵測中..." FontSize="12" Foreground="#38BDF8" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                            <TextBlock x:Name="TxtActivePowerPlan" Grid.Column="1" Text="偵測中..." FontSize="12" Foreground="#38BDF8" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="10,0,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                                         </Grid>
                                         <WrapPanel>
-                                            <Button Content="平衡" Style="{StaticResource SecondaryButton}" Margin="0,0,6,0" Tag="balanced" Click="BtnPowerPlan_Click"/>
-                                            <Button Content="高效能" Style="{StaticResource SecondaryButton}" Margin="0,0,6,0" Tag="high" Click="BtnPowerPlan_Click"/>
-                                            <Button Content="終極效能" Style="{StaticResource EmeraldButton}" Tag="ultimate" Click="BtnPowerPlan_Click"/>
+                                            <Button Content="平衡" Style="{StaticResource SecondaryButton}" Margin="0,0,6,6" Tag="balanced" Click="BtnPowerPlan_Click"/>
+                                            <Button Content="高效能" Style="{StaticResource SecondaryButton}" Margin="0,0,6,6" Tag="high" Click="BtnPowerPlan_Click"/>
+                                            <Button Content="終極效能" Style="{StaticResource EmeraldButton}" Margin="0,0,0,6" Tag="ultimate" Click="BtnPowerPlan_Click"/>
                                         </WrapPanel>
                                     </StackPanel>
                                 </Border>
-                                <Border Style="{StaticResource CardStyle}" Margin="7,0,0,0" Padding="16,14">
+
+                                <!-- 智慧記憶體監控卡（獨立欄寬 ＋ 專屬狀態副行，980px 絕不重疊） -->
+                                <Border Grid.Column="2" Style="{StaticResource CardStyle}" Padding="16,14">
                                     <StackPanel>
                                         <Grid Margin="0,0,0,8">
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <TextBlock Text="智慧記憶體監控與釋放" FontSize="14.5" FontWeight="SemiBold" Foreground="White"/>
-                                                <Border Style="{StaticResource InfoTipBadge}" ToolTip="可手動一鍵釋放閒置工作集，或開啟「自動釋放」：當記憶體使用率達門檻時自動背景溫和整理（內建 5 分鐘冷卻時間，絕不卡頓）。">
-                                                    <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Grid Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,8,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="智慧記憶體監控" FontSize="14.5" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                <Border Grid.Column="1" Style="{StaticResource InfoTipBadge}" ToolTip="可手動一鍵釋放閒置工作集，或開啟「自動釋放」：當記憶體使用率達門檻時自動背景溫和整理（內建 5 分鐘冷卻時間，絕不卡頓）。">
+                                                    <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                 </Border>
-                                            </StackPanel>
-                                            <TextBlock x:Name="TxtPerfRamLive" Text="RAM --%" FontSize="12" FontWeight="SemiBold" Foreground="#34D399" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                            </Grid>
+                                            <TextBlock x:Name="TxtPerfRamLive" Grid.Column="1" Text="RAM --%" FontSize="12" FontWeight="SemiBold" Foreground="#34D399" VerticalAlignment="Center" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                                         </Grid>
 
-                                        <Grid Margin="0,0,0,10">
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <CheckBox x:Name="ChkSmartRamAuto" Style="{StaticResource ToggleSwitch}" Checked="ChkSmartRamAuto_Changed" Unchecked="ChkSmartRamAuto_Changed">
-                                                    <TextBlock Text="自動釋放門檻" FontSize="12.5" Foreground="#CBD5E1"/>
-                                                </CheckBox>
-                                                <ComboBox x:Name="CmbSmartRamThreshold" Width="82" Height="28" Margin="8,0,0,0" SelectedIndex="1" SelectionChanged="CmbSmartRamThreshold_Changed">
-                                                    <ComboBoxItem Content="75%" Tag="75"/>
-                                                    <ComboBoxItem Content="80%" Tag="80"/>
-                                                    <ComboBoxItem Content="85%" Tag="85"/>
-                                                    <ComboBoxItem Content="90%" Tag="90"/>
-                                                </ComboBox>
-                                            </StackPanel>
-                                            <TextBlock x:Name="TxtAutoRamStatus" Text="待命中" FontSize="11.5" Foreground="#64748B" HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                                        </Grid>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <CheckBox x:Name="ChkSmartRamAuto" Style="{StaticResource ToggleSwitch}" Checked="ChkSmartRamAuto_Changed" Unchecked="ChkSmartRamAuto_Changed">
+                                                <TextBlock Text="自動釋放門檻" FontSize="12.5" Foreground="#CBD5E1"/>
+                                            </CheckBox>
+                                            <ComboBox x:Name="CmbSmartRamThreshold" Width="82" Height="28" Margin="8,0,0,0" SelectedIndex="1" SelectionChanged="CmbSmartRamThreshold_Changed">
+                                                <ComboBoxItem Content="75%" Tag="75"/>
+                                                <ComboBoxItem Content="80%" Tag="80"/>
+                                                <ComboBoxItem Content="85%" Tag="85"/>
+                                                <ComboBoxItem Content="90%" Tag="90"/>
+                                            </ComboBox>
+                                        </StackPanel>
+
+                                        <TextBlock x:Name="TxtAutoRamStatus" Text="已關閉" FontSize="11.5" Foreground="#64748B" Margin="0,5,0,10" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
 
                                         <WrapPanel>
-                                            <Button Content="立即釋放" Style="{StaticResource PrimaryButton}" Margin="0,0,6,0" Click="BtnTrimMemory_Click"/>
-                                            <Button Content="佔用排行" Style="{StaticResource SecondaryButton}" Margin="0,0,6,0" Click="BtnOpenRamModal_Click"/>
-                                            <Button Content="懸浮監控" Style="{StaticResource SecondaryButton}" Click="BtnToggleMiniMonitor_Click"/>
+                                            <Button Content="立即釋放" Style="{StaticResource PrimaryButton}" Margin="0,0,6,6" Click="BtnTrimMemory_Click"/>
+                                            <Button Content="佔用排行" Style="{StaticResource SecondaryButton}" Margin="0,0,6,6" Click="BtnOpenRamModal_Click"/>
+                                            <Button x:Name="BtnToggleMiniMonitorPerf" Content="懸浮監控" Style="{StaticResource SecondaryButton}" Margin="0,0,0,6" Click="BtnToggleMiniMonitor_Click"/>
                                         </WrapPanel>
                                     </StackPanel>
                                 </Border>
-                            </UniformGrid>
+                            </Grid>
 
                             <Grid Margin="0,0,0,10">
-                                <TextBlock Text="系統與遊戲微調" FontSize="14.5" FontWeight="SemiBold" Foreground="#CBD5E1" VerticalAlignment="Center"/>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="系統與遊戲微調" FontSize="14.5" FontWeight="SemiBold" Foreground="#CBD5E1" VerticalAlignment="Center"/>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal">
                                     <Button Content="套用已勾選" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0" Click="BtnApplyPerformance_Click"/>
                                     <Button Content="還原預設" Style="{StaticResource DangerButton}" Click="BtnRevertPerformance_Click"/>
                                 </StackPanel>
@@ -624,16 +793,21 @@
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
                                                 <CheckBox IsChecked="{Binding IsSelected}" Style="{StaticResource ToggleSwitch}" Margin="0,0,14,0"/>
-                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center"/>
-                                                    <Border Style="{StaticResource InfoTipBadge}" ToolTip="{Binding FullTooltip}">
-                                                        <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                <Grid Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="{Binding Title}" ToolTip="{Binding Title}" FontSize="14" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                    <Border Grid.Column="1" Style="{StaticResource InfoTipBadge}" ToolTip="{Binding FullTooltip}">
+                                                        <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                     </Border>
-                                                    <Border Background="{Binding RiskColor, Converter={StaticResource HexToBrush}}" CornerRadius="4" Padding="6,1" Margin="10,0,0,0" VerticalAlignment="Center">
+                                                    <Border Grid.Column="2" Background="{Binding RiskColor, Converter={StaticResource HexToBrush}}" CornerRadius="4" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
                                                         <TextBlock Text="{Binding RiskLabel}" FontSize="10.5" FontWeight="Bold" Foreground="White"/>
                                                     </Border>
-                                                </StackPanel>
-                                                <Border Grid.Column="2" Background="#0D1424" BorderBrush="{Binding StatusColor, Converter={StaticResource HexToBrush}}" BorderThickness="1" CornerRadius="6" Padding="9,3" VerticalAlignment="Center" Margin="12,0,0,0">
+                                                </Grid>
+                                                <Border Grid.Column="2" Background="#0D1424" BorderBrush="{Binding StatusColor, Converter={StaticResource HexToBrush}}" BorderThickness="1" CornerRadius="6" Padding="9,3" VerticalAlignment="Center">
                                                     <TextBlock Text="{Binding StatusLabel}" FontSize="11.5" FontWeight="SemiBold" Foreground="{Binding StatusColor, Converter={StaticResource HexToBrush}}"/>
                                                 </Border>
                                             </Grid>
@@ -645,6 +819,10 @@
 
                         <!-- 子分頁 3-2：磁碟最佳化 -->
                         <StackPanel x:Name="PanelPerfDisk" Visibility="Collapsed">
+                            <Border x:Name="EmptyDiskOptCard" Style="{StaticResource CardStyle}" Visibility="Collapsed" Padding="16">
+                                <TextBlock x:Name="TxtEmptyDiskOpt" Text="正在偵測本機磁碟槽，或目前未找到可最佳化的固定磁碟。" FontSize="13" Foreground="{StaticResource TextSecondary}"/>
+                            </Border>
+
                             <ItemsControl x:Name="ListDiskOptimize">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
@@ -655,20 +833,26 @@
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
                                                 <StackPanel Margin="0,0,16,0">
-                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,6">
-                                                        <TextBlock Text="{Binding HeaderTitle}" FontSize="15" FontWeight="Bold" Foreground="White"/>
-                                                        <Border Background="{Binding MediaBadgeColor, Converter={StaticResource HexToBrush}}" CornerRadius="4" Padding="7,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                                    <Grid HorizontalAlignment="Left" Margin="0,0,0,6">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Grid.Column="0" Text="{Binding HeaderTitle}" ToolTip="{Binding HeaderTitle}" FontSize="15" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                        <Border Grid.Column="1" Background="{Binding MediaBadgeColor, Converter={StaticResource HexToBrush}}" CornerRadius="4" Padding="7,1" Margin="8,0,0,0" VerticalAlignment="Center">
                                                             <TextBlock Text="{Binding MediaBadge}" FontSize="10.5" FontWeight="Bold" Foreground="White"/>
                                                         </Border>
-                                                        <Border Background="#0D1424" BorderBrush="{Binding HealthColor, Converter={StaticResource HexToBrush}}" BorderThickness="1" CornerRadius="4" Padding="7,1" Margin="6,0,0,0" VerticalAlignment="Center">
+                                                        <Border Grid.Column="2" Background="#0D1424" BorderBrush="{Binding HealthColor, Converter={StaticResource HexToBrush}}" BorderThickness="1" CornerRadius="4" Padding="7,1" Margin="6,0,0,0" VerticalAlignment="Center">
                                                             <TextBlock Text="{Binding HealthLabel}" FontSize="10.5" FontWeight="SemiBold" Foreground="{Binding HealthColor, Converter={StaticResource HexToBrush}}"/>
                                                         </Border>
-                                                        <Border Style="{StaticResource InfoTipBadge}" ToolTip="{Binding HardwareLine}">
-                                                            <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                        <Border Grid.Column="3" Style="{StaticResource InfoTipBadge}" ToolTip="{Binding HardwareLine}">
+                                                            <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                         </Border>
-                                                    </StackPanel>
+                                                    </Grid>
                                                     <ProgressBar Value="{Binding UsagePercent}" Maximum="100" Height="6" Foreground="{StaticResource AccentEmerald}" Margin="0,0,0,5"/>
-                                                    <TextBlock Text="{Binding SpaceLine}" FontSize="12" Foreground="#94A3B8"/>
+                                                    <TextBlock Text="{Binding SpaceLine}" FontSize="12" Foreground="#94A3B8" TextTrimming="CharacterEllipsis" ToolTip="{Binding SpaceLine}"/>
                                                 </StackPanel>
                                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
                                                     <Button Content="{Binding RecommendedActionLabel}" Style="{StaticResource PrimaryButton}" Padding="14,7" Click="BtnOptimizeSingleDiskMain_Click"/>
@@ -683,6 +867,10 @@
 
                         <!-- 子分頁 3-3：開機啟動項 -->
                         <StackPanel x:Name="PanelPerfStartup" Visibility="Collapsed">
+                            <Border x:Name="EmptyStartupCard" Style="{StaticResource CardStyle}" Visibility="Collapsed" Padding="16">
+                                <TextBlock Text="目前登錄檔中沒有開機自動啟動項目（系統啟動相當乾淨）。" FontSize="13" Foreground="{StaticResource TextSecondary}"/>
+                            </Border>
+
                             <ItemsControl x:Name="ListStartupApps">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
@@ -694,14 +882,19 @@
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
                                                 <CheckBox IsChecked="{Binding IsEnabled, Mode=OneWay}" Style="{StaticResource ToggleSwitch}" Margin="0,0,14,0" Click="StartupToggle_Click"/>
-                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center"/>
-                                                    <TextBlock Text="{Binding Scope}" FontSize="11" Foreground="#64748B" Margin="8,0,0,0" VerticalAlignment="Center"/>
-                                                    <Border Style="{StaticResource InfoTipBadge}" ToolTip="{Binding Command}">
-                                                        <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                <Grid Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="{Binding Name}" ToolTip="{Binding Command}" FontSize="13.5" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding Scope}" FontSize="11" Foreground="#64748B" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                                    <Border Grid.Column="2" Style="{StaticResource InfoTipBadge}" ToolTip="{Binding Command}">
+                                                        <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                     </Border>
-                                                </StackPanel>
-                                                <TextBlock Grid.Column="2" Text="{Binding StatusLabel}" FontSize="12" FontWeight="SemiBold" Foreground="{Binding StatusColor, Converter={StaticResource HexToBrush}}" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                                                </Grid>
+                                                <TextBlock Grid.Column="2" Text="{Binding StatusLabel}" FontSize="12" FontWeight="SemiBold" Foreground="{Binding StatusColor, Converter={StaticResource HexToBrush}}" VerticalAlignment="Center"/>
                                             </Grid>
                                         </Border>
                                     </DataTemplate>
@@ -715,27 +908,27 @@
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,14">
                             <TextBlock Text="隱私保護" FontSize="23" FontWeight="Bold" Foreground="White"/>
                             <Border Style="{StaticResource InfoTipBadge}" ToolTip="關閉系統遙測、廣告推薦與追蹤功能，並可安全移除預載 UWP 軟體。每次套用前都會自動建立備份快照。">
-                                <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
                         </StackPanel>
 
                         <Grid Margin="0,0,0,16">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <Border Background="{StaticResource BgInput}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="4" HorizontalAlignment="Left">
+                            <Border Grid.Column="0" Background="{StaticResource BgInput}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="4" HorizontalAlignment="Left" Margin="0,0,10,0">
                                 <StackPanel Orientation="Horizontal">
                                     <RadioButton x:Name="SubPrivTweaks" Style="{StaticResource SubTabStyle}" GroupName="PrivSub" Content="隱私與去廣告" IsChecked="True" Checked="PrivSubTab_Checked"/>
                                     <RadioButton x:Name="SubPrivBloat" Style="{StaticResource SubTabStyle}" GroupName="PrivSub" Content="預載 App 清理" Checked="PrivSubTab_Checked"/>
                                 </StackPanel>
                             </Border>
-                            <StackPanel x:Name="ActionsPrivTweaks" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <StackPanel x:Name="ActionsPrivTweaks" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                 <Button Content="只選安全項" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="BtnSelectSafePrivacy_Click"/>
                                 <Button Content="套用已勾選" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0" Click="BtnApplyPrivacy_Click"/>
                                 <Button Content="還原預設" Style="{StaticResource DangerButton}" Click="BtnRevertPrivacy_Click"/>
                             </StackPanel>
-                            <StackPanel x:Name="ActionsPrivBloat" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed">
+                            <StackPanel x:Name="ActionsPrivBloat" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
                                 <Button Content="掃描已安裝" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="BtnScanBloat_Click"/>
                                 <Button Content="移除已勾選" Style="{StaticResource DangerButton}" Click="BtnRemoveBloat_Click"/>
                             </StackPanel>
@@ -754,16 +947,21 @@
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
                                                 <CheckBox IsChecked="{Binding IsSelected}" Style="{StaticResource ToggleSwitch}" Margin="0,0,14,0"/>
-                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center"/>
-                                                    <Border Style="{StaticResource InfoTipBadge}" ToolTip="{Binding FullTooltip}">
-                                                        <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                <Grid Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="{Binding Title}" ToolTip="{Binding Title}" FontSize="14" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                    <Border Grid.Column="1" Style="{StaticResource InfoTipBadge}" ToolTip="{Binding FullTooltip}">
+                                                        <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                     </Border>
-                                                    <Border Background="{Binding RiskColor, Converter={StaticResource HexToBrush}}" CornerRadius="4" Padding="6,1" Margin="10,0,0,0" VerticalAlignment="Center">
+                                                    <Border Grid.Column="2" Background="{Binding RiskColor, Converter={StaticResource HexToBrush}}" CornerRadius="4" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
                                                         <TextBlock Text="{Binding RiskLabel}" FontSize="10.5" FontWeight="Bold" Foreground="White"/>
                                                     </Border>
-                                                </StackPanel>
-                                                <Border Grid.Column="2" Background="#0D1424" BorderBrush="{Binding StatusColor, Converter={StaticResource HexToBrush}}" BorderThickness="1" CornerRadius="6" Padding="9,3" VerticalAlignment="Center" Margin="12,0,0,0">
+                                                </Grid>
+                                                <Border Grid.Column="2" Background="#0D1424" BorderBrush="{Binding StatusColor, Converter={StaticResource HexToBrush}}" BorderThickness="1" CornerRadius="6" Padding="9,3" VerticalAlignment="Center">
                                                     <TextBlock Text="{Binding StatusLabel}" FontSize="11.5" FontWeight="SemiBold" Foreground="{Binding StatusColor, Converter={StaticResource HexToBrush}}"/>
                                                 </Border>
                                             </Grid>
@@ -775,6 +973,10 @@
 
                         <!-- 子分頁 4-2：預載 App 清理 -->
                         <StackPanel x:Name="PanelPrivBloat" Visibility="Collapsed">
+                            <Border x:Name="BloatScanHintCard" Background="#102038" BorderBrush="#233C63" BorderThickness="1" CornerRadius="9" Padding="14,10" Margin="0,0,0,10">
+                                <TextBlock Text="請先點擊右上角「掃描已安裝」以偵測本機預載 UWP App 狀態，偵測為已安裝的項目即可勾選移除。" FontSize="12.5" Foreground="#BAE6FD" TextWrapping="Wrap"/>
+                            </Border>
+
                             <ItemsControl x:Name="ListBloatware">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
@@ -785,13 +987,17 @@
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
-                                                <CheckBox IsChecked="{Binding IsSelected}" IsEnabled="{Binding IsInstalled}" Style="{StaticResource ToggleSwitch}" Margin="0,0,14,0"/>
-                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding DisplayName}" FontSize="13.5" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center"/>
-                                                    <Border Style="{StaticResource InfoTipBadge}" ToolTip="{Binding FullTooltip}">
-                                                        <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                <CheckBox IsChecked="{Binding IsSelected}" IsEnabled="{Binding CanSelect}" Style="{StaticResource ToggleSwitch}" Margin="0,0,14,0"/>
+                                                <Grid Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="{Binding DisplayName}" ToolTip="{Binding DisplayName}" FontSize="13.5" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                    <Border Grid.Column="1" Style="{StaticResource InfoTipBadge}" ToolTip="{Binding FullTooltip}">
+                                                        <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                     </Border>
-                                                </StackPanel>
+                                                </Grid>
                                                 <TextBlock Grid.Column="2" Text="{Binding InstalledLabel}" FontSize="12" FontWeight="SemiBold" Foreground="{Binding InstalledColor, Converter={StaticResource HexToBrush}}" VerticalAlignment="Center"/>
                                             </Grid>
                                         </Border>
@@ -803,34 +1009,40 @@
 
                     <!-- ==================== 分頁 5：軟體管理（軟體更新 ＋ 傳統軟體反安裝） ==================== -->
                     <StackPanel x:Name="PageUpdates" Visibility="Collapsed">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,14">
-                            <TextBlock Text="軟體管理" FontSize="23" FontWeight="Bold" Foreground="White"/>
-                            <Border Style="{StaticResource InfoTipBadge}" ToolTip="可透過微軟官方 winget 一鍵檢查並更新過期軟體，或於「軟體反安裝」搜尋、依大小排序並安全移除傳統 Win32 應用程式與檢查殘留資料夾。">
-                                <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            </Border>
-                            <TextBlock x:Name="TxtUpdatesSubtitle" Text="" FontSize="12.5" Foreground="#38BDF8" Margin="14,0,0,0" VerticalAlignment="Center"/>
-                        </StackPanel>
-
-                        <Grid Margin="0,0,0,16">
+                        <Grid Margin="0,0,0,14">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <Border Background="{StaticResource BgInput}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="4" HorizontalAlignment="Left">
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="軟體管理" FontSize="23" FontWeight="Bold" Foreground="White"/>
+                                <Border Style="{StaticResource InfoTipBadge}" ToolTip="可透過微軟官方 winget 一鍵檢查並更新過期軟體，或於「軟體反安裝」搜尋、依大小排序並安全移除傳統 Win32 應用程式與檢查殘留資料夾。">
+                                    <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                            </StackPanel>
+                            <TextBlock x:Name="TxtUpdatesSubtitle" Grid.Column="1" Text="" FontSize="12.5" Foreground="#38BDF8" Margin="14,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Background="{StaticResource BgInput}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="4" HorizontalAlignment="Left" Margin="0,0,10,0">
                                 <StackPanel Orientation="Horizontal">
                                     <RadioButton x:Name="SubSoftUpdates" Style="{StaticResource SubTabStyle}" GroupName="SoftSub" Content="軟體更新 (Winget)" IsChecked="True" Checked="SoftSubTab_Checked"/>
                                     <RadioButton x:Name="SubSoftUninstall" Style="{StaticResource SubTabStyle}" GroupName="SoftSub" Content="軟體反安裝" Checked="SoftSubTab_Checked"/>
                                 </StackPanel>
                             </Border>
 
-                            <StackPanel x:Name="ActionsSoftUpdates" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <StackPanel x:Name="ActionsSoftUpdates" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                 <Button x:Name="BtnScanWinget" Content="掃描更新" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="BtnScanWinget_Click"/>
                                 <Button x:Name="BtnToggleAllWinget" Content="全選 / 取消" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="BtnToggleAllWinget_Click"/>
                                 <Button x:Name="BtnUpgradeWinget" Content="更新已勾選" Style="{StaticResource PrimaryButton}" Click="BtnUpgradeWinget_Click"/>
                                 <Button x:Name="BtnCancelWinget" Content="取消更新" Style="{StaticResource DangerButton}" Margin="8,0,0,0" Visibility="Collapsed" Click="BtnCancelWinget_Click"/>
                             </StackPanel>
 
-                            <StackPanel x:Name="ActionsSoftUninstall" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed">
+                            <StackPanel x:Name="ActionsSoftUninstall" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
                                 <Button Content="重新載入清單" Style="{StaticResource SecondaryButton}" Click="BtnReloadInstalledApps_Click"/>
                             </StackPanel>
                         </Grid>
@@ -838,7 +1050,7 @@
                         <!-- 子分頁 5-1：Winget 軟體更新 -->
                         <StackPanel x:Name="PanelSoftUpdates" Visibility="Visible">
                             <Border x:Name="EmptyUpdatesCard" Style="{StaticResource CardStyle}" Padding="16">
-                                <TextBlock Text="點擊右上角「掃描更新」檢查本機可升級的應用程式。" FontSize="13" Foreground="{StaticResource TextSecondary}"/>
+                                <TextBlock x:Name="TxtEmptyUpdates" Text="點擊右上角「掃描更新」檢查本機可升級的應用程式。" FontSize="13" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap"/>
                             </Border>
 
                             <ItemsControl x:Name="ListWingetApps">
@@ -853,12 +1065,16 @@
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
                                                 <CheckBox IsChecked="{Binding IsSelected}" Style="{StaticResource ToggleSwitch}" Margin="0,0,14,0"/>
-                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
-                                                    <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                                    <Border Style="{StaticResource InfoTipBadge}" ToolTip="{Binding PackageId}">
-                                                        <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                <Grid Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,12,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="{Binding Name}" ToolTip="{Binding Name}" FontSize="14" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                    <Border Grid.Column="1" Style="{StaticResource InfoTipBadge}" ToolTip="{Binding PackageId}">
+                                                        <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                     </Border>
-                                                </StackPanel>
+                                                </Grid>
                                                 <TextBlock Grid.Column="2" Text="{Binding VersionArrow}" FontSize="12.5" FontWeight="SemiBold" Foreground="#38BDF8" VerticalAlignment="Center" Margin="0,0,14,0"/>
                                                 <Border Grid.Column="3" Background="#0D1424" BorderBrush="#23314A" BorderThickness="1" CornerRadius="6" Padding="9,3" VerticalAlignment="Center">
                                                     <TextBlock Text="{Binding StatusText}" FontSize="11.5" Foreground="#CBD5E1"/>
@@ -883,36 +1099,70 @@
                                         </Grid.ColumnDefinitions>
                                         <Grid Grid.Column="0" Margin="0,0,10,0">
                                             <TextBox x:Name="TxtUninstallSearch" Style="{StaticResource DarkSearchBox}" Height="34" TextChanged="TxtUninstallSearch_TextChanged"/>
-                                            <TextBlock x:Name="TxtUninstallPlaceholder" Text="搜尋已安裝軟體名稱或發行商..." FontSize="12.5" Foreground="#64748B" Margin="14,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                                            <TextBlock x:Name="TxtUninstallPlaceholder" Text="搜尋已安裝軟體名稱或發行商..." FontSize="12.5" Foreground="#64748B" Margin="12,0,30,0" VerticalAlignment="Center" IsHitTestVisible="False" TextTrimming="CharacterEllipsis"/>
+                                            <Button x:Name="BtnClearUninstallSearch"
+                                                    Visibility="Collapsed"
+                                                    HorizontalAlignment="Right"
+                                                    VerticalAlignment="Center"
+                                                    Width="22" Height="22"
+                                                    Margin="0,0,6,0"
+                                                    Cursor="Hand"
+                                                    FocusVisualStyle="{x:Null}"
+                                                    ToolTip="清除搜尋文字"
+                                                    Click="BtnClearUninstallSearch_Click">
+                                                <Button.Template>
+                                                    <ControlTemplate TargetType="Button">
+                                                        <Border x:Name="Bd" Background="Transparent" CornerRadius="11">
+                                                            <TextBlock Text="✕" FontSize="10.5" Foreground="#94A3B8" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                <Setter TargetName="Bd" Property="Background" Value="#1E293B"/>
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Button.Template>
+                                            </Button>
                                         </Grid>
-                                        <ComboBox x:Name="CmbUninstallSort" Grid.Column="1" Width="142" Height="34" Margin="0,0,8,0" SelectedIndex="0" SelectionChanged="CmbUninstallSort_Changed">
+                                        <ComboBox x:Name="CmbUninstallSort" Grid.Column="1" Width="136" Height="34" Margin="0,0,8,0" SelectedIndex="0" SelectionChanged="CmbUninstallSort_Changed">
                                             <ComboBoxItem Content="依名稱" Tag="name"/>
                                             <ComboBoxItem Content="依佔用空間" Tag="size"/>
                                             <ComboBoxItem Content="依安裝日期" Tag="date"/>
                                             <ComboBoxItem Content="依上次開啟" Tag="lastused"/>
                                             <ComboBoxItem Content="依移除建議" Tag="advice"/>
                                         </ComboBox>
-                                        <Button x:Name="BtnUninstallSortDir" Grid.Column="2" Content="A → Z ▴" Style="{StaticResource SecondaryButton}" Height="34" Padding="12,0" Margin="0,0,12,0" ToolTip="點擊切換升冪／降冪排列順序" Click="BtnUninstallSortDir_Click"/>
+                                        <Button x:Name="BtnUninstallSortDir" Grid.Column="2" Content="A → Z ▴" Style="{StaticResource SecondaryButton}" Height="34" Padding="11,0" Margin="0,0,10,0" ToolTip="點擊切換升冪／降冪排列順序" Click="BtnUninstallSortDir_Click"/>
                                         <CheckBox x:Name="ChkOnlySuggestedRemove" Grid.Column="3" Style="{StaticResource ToggleSwitch}" Checked="ChkOnlySuggestedRemove_Changed" Unchecked="ChkOnlySuggestedRemove_Changed">
                                             <TextBlock Text="只看建議移除" FontSize="12.5" Foreground="#CBD5E1"/>
                                         </CheckBox>
                                     </Grid>
                                     <Grid Margin="2,8,2,0">
-                                        <TextBlock x:Name="TxtUninstallCount" Text="共 0 款軟體" FontSize="12" Foreground="#94A3B8"/>
-                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="TxtUninstallCount" Grid.Column="0" Text="共 0 款軟體" FontSize="12" Foreground="#94A3B8" TextTrimming="CharacterEllipsis"/>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="8,0,0,0">
                                             <TextBlock Text="判斷標準" FontSize="11.5" Foreground="#64748B" VerticalAlignment="Center"/>
                                             <Border Style="{StaticResource InfoTipBadge}" ToolTip="智慧移除建議說明：&#x0a;• 建議移除（紅）：常見預載推廣、工具列或重複輔助元件。&#x0a;• 可考慮移除／體積龐大／長期未用（橘）：超過 90 天未開啟、體積 ≥ 1 GB 且近 30 天未用，或安裝逾半年無開啟紀錄。&#x0a;• 核心保留（綠）：Visual C++、.NET、顯示／音效驅動等系統相依元件，建議保留。&#x0a;※ 滑鼠移至各軟體右側「?」可檢視該軟體的專屬建議理由與上次開啟時間。">
-                                                <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                             </Border>
                                         </StackPanel>
                                     </Grid>
                                 </StackPanel>
                             </Border>
 
-                            <ItemsControl x:Name="ListInstalledSoftware">
-                                <ItemsControl.ItemTemplate>
+                            <Border x:Name="EmptyUninstallCard" Style="{StaticResource CardStyle}" Visibility="Collapsed" Padding="16">
+                                <TextBlock x:Name="TxtEmptyUninstall" Text="正在載入已安裝軟體清單..." FontSize="13" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap"/>
+                            </Border>
+
+                            <!-- 虛擬化 ListBox：流暢捲動數百款已安裝程式，絕不卡頓 -->
+                            <ListBox x:Name="ListInstalledSoftware"
+                                     Style="{StaticResource VirtualizedCardListStyle}"
+                                     MaxHeight="520">
+                                <ListBox.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,7" Padding="15,10">
+                                        <Border Style="{StaticResource CardStyle}" Margin="0,0,4,7" Padding="15,10">
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*"/>
@@ -920,9 +1170,15 @@
                                                     <ColumnDefinition Width="Auto"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
-                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
-                                                    <TextBlock Text="{Binding DisplayName}" FontSize="13.5" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" MaxWidth="360" VerticalAlignment="Center"/>
-                                                    <Border Background="#0D1424"
+                                                <Grid Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="{Binding DisplayName}" ToolTip="{Binding DisplayName}" FontSize="13.5" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                    <Border Grid.Column="1"
+                                                            Background="#0D1424"
                                                             BorderBrush="{Binding AdviceBadgeColor, Converter={StaticResource HexToBrush}}"
                                                             BorderThickness="1"
                                                             CornerRadius="5"
@@ -931,15 +1187,16 @@
                                                             VerticalAlignment="Center"
                                                             Visibility="{Binding HasAdviceBadge, Converter={StaticResource BoolToVis}}"
                                                             ToolTipService.InitialShowDelay="100"
+                                                            ToolTipService.ShowDuration="20000"
                                                             ToolTip="{Binding AdviceReason}">
                                                         <TextBlock Text="{Binding AdviceBadgeLabel}" FontSize="10.5" FontWeight="SemiBold" Foreground="{Binding AdviceBadgeColor, Converter={StaticResource HexToBrush}}"/>
                                                     </Border>
-                                                    <Border Style="{StaticResource InfoTipBadge}" ToolTip="{Binding FullTooltip}">
-                                                        <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    <Border Grid.Column="2" Style="{StaticResource InfoTipBadge}" ToolTip="{Binding FullTooltip}">
+                                                        <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                     </Border>
-                                                </StackPanel>
-                                                <TextBlock Grid.Column="1" Text="{Binding LastUsedShort}" FontSize="11.5" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" Margin="0,0,14,0"/>
-                                                <TextBlock Grid.Column="2" Text="{Binding SizeFormatted}" FontSize="13" FontWeight="SemiBold" Foreground="#38BDF8" VerticalAlignment="Center" Margin="0,0,14,0" MinWidth="66" TextAlignment="Right"/>
+                                                </Grid>
+                                                <TextBlock Grid.Column="1" Text="{Binding LastUsedShort}" FontSize="11.5" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                                <TextBlock Grid.Column="2" Text="{Binding SizeFormatted}" FontSize="13" FontWeight="SemiBold" Foreground="#38BDF8" VerticalAlignment="Center" Margin="0,0,12,0" MinWidth="66" TextAlignment="Right"/>
                                                 <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
                                                     <Button Content="目錄" Style="{StaticResource SecondaryButton}" Padding="9,4" FontSize="11.5" Margin="0,0,6,0" Visibility="{Binding HasInstallLocation, Converter={StaticResource BoolToVis}}" Click="BtnOpenSoftwareFolder_Click"/>
                                                     <Button Content="解除安裝" Style="{StaticResource DangerButton}" Padding="11,5" FontSize="12" Click="BtnUninstallSoftware_Click"/>
@@ -947,8 +1204,8 @@
                                             </Grid>
                                         </Border>
                                     </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
                         </StackPanel>
                     </StackPanel>
 
@@ -957,25 +1214,30 @@
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,16">
                             <TextBlock Text="網路與系統修復" FontSize="23" FontWeight="Bold" Foreground="White"/>
                             <Border Style="{StaticResource InfoTipBadge}" ToolTip="快速切換低延遲 DNS、即時 Ping 測速，並內建 Winsock 重設與原廠 SFC / DISM 修復工具。">
-                                <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
                         </StackPanel>
 
                         <Border Style="{StaticResource CardStyle}" Margin="0,0,0,16">
                             <StackPanel>
                                 <Grid Margin="0,0,0,12">
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                                         <TextBlock Text="DNS 快速切換" FontSize="15" FontWeight="SemiBold" Foreground="White"/>
-                                        <Border Style="{StaticResource InfoTipBadge}" ToolTip="選擇作用中的網路介面卡並一鍵套用公共高速 DNS（需管理員權限），隨時可恢復為自動取得 (DHCP)。">
-                                            <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        <Border Style="{StaticResource InfoTipBadge}" ToolTip="選擇作用中的網路介面卡並一鍵套用公共高速 IPv4 + IPv6 DNS（需管理員權限），隨時可恢復為自動取得 (DHCP)。">
+                                            <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                         </Border>
                                     </StackPanel>
-                                    <Button Content="重新偵測網卡" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Right" Click="BtnRefreshAdapters_Click"/>
+                                    <Button Grid.Column="1" Content="重新偵測網卡" Style="{StaticResource SecondaryButton}" Click="BtnRefreshAdapters_Click"/>
                                 </Grid>
 
-                                <ComboBox x:Name="CmbAdapters" DisplayMemberPath="DisplayLabel" Height="36" Margin="0,0,0,12" FontSize="13"/>
+                                <ComboBox x:Name="CmbAdapters" DisplayMemberPath="DisplayLabel" Height="36" Margin="0,0,0,8" FontSize="13"/>
+                                <TextBlock x:Name="TxtNoAdaptersHint" Visibility="Collapsed" Text="目前未偵測到作用中的網路介面卡，請確認連線後點擊右上角「重新偵測網卡」。" FontSize="12" Foreground="#F59E0B" Margin="2,0,0,10"/>
 
-                                <WrapPanel>
+                                <WrapPanel Margin="0,4,0,0">
                                     <Button Content="Cloudflare (1.1.1.1)" Style="{StaticResource PrimaryButton}" Margin="0,0,8,8" Tag="cloudflare" Click="BtnDnsPreset_Click"/>
                                     <Button Content="Google (8.8.8.8)" Style="{StaticResource SecondaryButton}" Margin="0,0,8,8" Tag="google" Click="BtnDnsPreset_Click"/>
                                     <Button Content="Quad9 防惡意" Style="{StaticResource SecondaryButton}" Margin="0,0,8,8" Tag="quad9" Click="BtnDnsPreset_Click"/>
@@ -987,23 +1249,27 @@
                                 <Border Background="#0D1424" BorderBrush="#1F2C43" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,6,0,0">
                                     <StackPanel>
                                         <Grid>
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                                                 <TextBlock Text="延遲診斷與建議" FontSize="13.5" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center"/>
                                                 <Border Style="{StaticResource InfoTipBadge}" ToolTip="判讀標準（每節點測試 3 次取平均）：&#x0a;• ≤ 20 ms：極佳（競技遊戲與串流最流暢）&#x0a;• 21 ～ 50 ms：良好（日常瀏覽與多數遊戲順暢）&#x0a;• 51 ～ 100 ms：普通（網頁正常，即時對戰略感延遲）&#x0a;• &gt; 100 ms 或掉封包：偏高／不穩（建議切換 DNS 或重設網路）">
-                                                    <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                 </Border>
                                                 <Border x:Name="PingOverallPill" Visibility="Collapsed" CornerRadius="10" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
                                                     <TextBlock x:Name="TxtPingOverallGrade" Text="" FontSize="11" FontWeight="Bold" Foreground="White"/>
                                                 </Border>
                                             </StackPanel>
-                                            <Button Content="開始 Ping 診斷測速" Style="{StaticResource PrimaryButton}" Padding="14,6" FontSize="12" HorizontalAlignment="Right" Click="BtnPingTest_Click"/>
+                                            <Button Grid.Column="1" Content="開始 Ping 診斷測速" Style="{StaticResource PrimaryButton}" Padding="14,6" FontSize="12" Click="BtnPingTest_Click"/>
                                         </Grid>
 
-                                        <TextBlock x:Name="TxtPingPlaceholder" Text="點擊右側按鈕即可測試本機至各公共節點的延遲與掉封包率，並自動給予優化建議。" FontSize="12" Foreground="#64748B" Margin="0,8,0,0"/>
+                                        <TextBlock x:Name="TxtPingPlaceholder" Text="點擊右側按鈕即可測試本機至各公共節點的延遲與掉封包率，並自動給予優化建議。" FontSize="12" Foreground="#64748B" Margin="0,8,0,0" TextWrapping="Wrap"/>
 
-                                        <!-- 測速完成後顯示：4 節點燈號卡 ＋ 白話判讀 ＋ 一鍵後續建議 -->
+                                        <!-- 測速完成後顯示：4 節點燈號卡（對稱邊距、無右側縮排、標籤與徽章不重疊） -->
                                         <StackPanel x:Name="PingResultPanel" Visibility="Collapsed" Margin="0,12,0,0">
-                                            <ItemsControl x:Name="ListPingNodes" Margin="0,0,0,12">
+                                            <ItemsControl x:Name="ListPingNodes" Margin="-4,0,-4,12">
                                                 <ItemsControl.ItemsPanel>
                                                     <ItemsPanelTemplate>
                                                         <UniformGrid Columns="4"/>
@@ -1011,16 +1277,20 @@
                                                 </ItemsControl.ItemsPanel>
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate>
-                                                        <Border Background="#151F32" BorderBrush="{Binding CardBorderColor, Converter={StaticResource HexToBrush}}" BorderThickness="1" CornerRadius="8" Padding="11,9" Margin="0,0,6,0">
+                                                        <Border Background="#151F32" BorderBrush="{Binding CardBorderColor, Converter={StaticResource HexToBrush}}" BorderThickness="1" CornerRadius="8" Padding="11,9" Margin="4,0">
                                                             <StackPanel>
                                                                 <Grid Margin="0,0,0,4">
-                                                                    <TextBlock Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" Foreground="#E2E8F0" TextTrimming="CharacterEllipsis"/>
-                                                                    <Border Background="{Binding GradeColor, Converter={StaticResource HexToBrush}}" CornerRadius="4" Padding="5,1" HorizontalAlignment="Right">
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="*"/>
+                                                                        <ColumnDefinition Width="Auto"/>
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <TextBlock Grid.Column="0" Text="{Binding Label}" ToolTip="{Binding Label}" FontSize="12" FontWeight="SemiBold" Foreground="#E2E8F0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                                    <Border Grid.Column="1" Background="{Binding GradeColor, Converter={StaticResource HexToBrush}}" CornerRadius="4" Padding="5,1" Margin="6,0,0,0" VerticalAlignment="Center">
                                                                         <TextBlock Text="{Binding GradeLabel}" FontSize="10" FontWeight="Bold" Foreground="White"/>
                                                                     </Border>
                                                                 </Grid>
                                                                 <TextBlock Text="{Binding LatencyDisplay}" FontSize="17" FontWeight="Bold" Foreground="White"/>
-                                                                <TextBlock Text="{Binding DetailLine}" FontSize="11" Foreground="#94A3B8" Margin="0,2,0,0"/>
+                                                                <TextBlock Text="{Binding DetailLine}" ToolTip="{Binding DetailLine}" FontSize="11" Foreground="#94A3B8" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
                                                             </StackPanel>
                                                         </Border>
                                                     </DataTemplate>
@@ -1029,13 +1299,13 @@
 
                                             <Border Background="#131E33" BorderBrush="#243554" BorderThickness="1" CornerRadius="8" Padding="12,10">
                                                 <StackPanel>
-                                                    <TextBlock x:Name="TxtPingDiagnosisTitle" Text="" FontSize="13.5" FontWeight="SemiBold" Foreground="White"/>
+                                                    <TextBlock x:Name="TxtPingDiagnosisTitle" Text="" FontSize="13.5" FontWeight="SemiBold" Foreground="White" TextWrapping="Wrap"/>
                                                     <TextBlock x:Name="TxtPingDiagnosisAdvice" Text="" FontSize="12.5" Foreground="#CBD5E1" TextWrapping="Wrap" Margin="0,4,0,10" LineHeight="19"/>
                                                     <WrapPanel>
-                                                        <Button x:Name="BtnPingApplyBestDns" Content="切換至最快 DNS" Style="{StaticResource EmeraldButton}" Padding="12,6" FontSize="12" Margin="0,0,8,0" Visibility="Collapsed" Click="BtnPingApplyBestDns_Click"/>
-                                                        <Button Content="清除 DNS 快取" Style="{StaticResource SecondaryButton}" Padding="12,6" FontSize="12" Margin="0,0,8,0" Click="BtnFlushDns_Click"/>
-                                                        <Button x:Name="BtnPingResetStack" Content="重設 Winsock / TCP-IP" Style="{StaticResource SecondaryButton}" Padding="12,6" FontSize="12" Margin="0,0,8,0" Visibility="Collapsed" Click="BtnResetNetwork_Click"/>
-                                                        <Button x:Name="BtnPingRestoreDhcp" Content="恢復自動 DHCP" Style="{StaticResource DangerButton}" Padding="12,6" FontSize="12" Visibility="Collapsed" Click="BtnPingRestoreDhcp_Click"/>
+                                                        <Button x:Name="BtnPingApplyBestDns" Content="切換至最快 DNS" Style="{StaticResource EmeraldButton}" Padding="12,6" FontSize="12" Margin="0,0,8,4" Visibility="Collapsed" Click="BtnPingApplyBestDns_Click"/>
+                                                        <Button Content="清除 DNS 快取" Style="{StaticResource SecondaryButton}" Padding="12,6" FontSize="12" Margin="0,0,8,4" Click="BtnFlushDns_Click"/>
+                                                        <Button x:Name="BtnPingResetStack" Content="重設 Winsock / TCP-IP" Style="{StaticResource SecondaryButton}" Padding="12,6" FontSize="12" Margin="0,0,8,4" Visibility="Collapsed" Click="BtnResetNetwork_Click"/>
+                                                        <Button x:Name="BtnPingRestoreDhcp" Content="恢復自動 DHCP" Style="{StaticResource DangerButton}" Padding="12,6" FontSize="12" Margin="0,0,0,4" Visibility="Collapsed" Click="BtnPingRestoreDhcp_Click"/>
                                                     </WrapPanel>
                                                 </StackPanel>
                                             </Border>
@@ -1047,61 +1317,101 @@
 
                         <TextBlock Text="修復工具箱" FontSize="14.5" FontWeight="SemiBold" Foreground="#CBD5E1" Margin="0,0,0,10"/>
                         <UniformGrid Columns="2">
-                            <Border Style="{StaticResource CardStyle}" Margin="0,0,8,10" Padding="15,13">
+                            <Border Style="{StaticResource CardStyle}" Margin="0,0,7,10" Padding="15,13">
                                 <Grid>
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBlock Text="清除 DNS 快取" FontSize="14" FontWeight="SemiBold" Foreground="White"/>
-                                        <Border Style="{StaticResource InfoTipBadge}" ToolTip="執行 ipconfig /flushdns，解決網頁開不起來、連線卡頓或網域解析過期問題。">
-                                            <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,8,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="清除 DNS 快取" FontSize="14" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis"/>
+                                        <Border Grid.Column="1" Style="{StaticResource InfoTipBadge}" ToolTip="執行 ipconfig /flushdns，解決網頁開不起來、連線卡頓或網域解析過期問題。">
+                                            <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                         </Border>
-                                    </StackPanel>
-                                    <Button Content="執行" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Right" Padding="16,6" Click="BtnFlushDns_Click"/>
+                                    </Grid>
+                                    <Button Grid.Column="1" Content="執行" Style="{StaticResource SecondaryButton}" Padding="16,6" Click="BtnFlushDns_Click"/>
                                 </Grid>
                             </Border>
-                            <Border Style="{StaticResource CardStyle}" Margin="8,0,0,10" Padding="15,13">
+                            <Border Style="{StaticResource CardStyle}" Margin="7,0,0,10" Padding="15,13">
                                 <Grid>
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBlock Text="重設 Winsock / TCP-IP" FontSize="14" FontWeight="SemiBold" Foreground="White"/>
-                                        <Border Style="{StaticResource InfoTipBadge}" ToolTip="執行 netsh winsock reset 與 netsh int ip reset，修復網路斷線、VPN 殘留或無法上網故障（重開機生效）。">
-                                            <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,8,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="重設 Winsock / TCP-IP" FontSize="14" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis"/>
+                                        <Border Grid.Column="1" Style="{StaticResource InfoTipBadge}" ToolTip="執行 netsh winsock reset 與 netsh int ip reset，修復網路斷線、VPN 殘留或無法上網故障（重開機生效）。">
+                                            <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                         </Border>
-                                    </StackPanel>
-                                    <Button Content="執行" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Right" Padding="16,6" Click="BtnResetNetwork_Click"/>
+                                    </Grid>
+                                    <Button Grid.Column="1" Content="執行" Style="{StaticResource SecondaryButton}" Padding="16,6" Click="BtnResetNetwork_Click"/>
                                 </Grid>
                             </Border>
-                            <Border Style="{StaticResource CardStyle}" Margin="0,0,8,10" Padding="15,13">
+                            <Border Style="{StaticResource CardStyle}" Margin="0,0,7,10" Padding="15,13">
                                 <Grid>
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBlock Text="SFC 系統檔案修復" FontSize="14" FontWeight="SemiBold" Foreground="White"/>
-                                        <Border Style="{StaticResource InfoTipBadge}" ToolTip="執行 Windows 原廠 sfc /scannow，自動偵測並修復受損的系統 DLL 與核心檔案（需管理員權限）。">
-                                            <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,8,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="SFC 系統檔案修復" FontSize="14" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis"/>
+                                        <Border Grid.Column="1" Style="{StaticResource InfoTipBadge}" ToolTip="執行 Windows 原廠 sfc /scannow，自動偵測並修復受損的系統 DLL 與核心檔案（需管理員權限）。">
+                                            <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                         </Border>
-                                    </StackPanel>
-                                    <Button Content="執行" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Right" Padding="16,6" Click="BtnRunSfc_Click"/>
+                                    </Grid>
+                                    <Button Grid.Column="1" Content="執行" Style="{StaticResource SecondaryButton}" Padding="16,6" Click="BtnRunSfc_Click"/>
                                 </Grid>
                             </Border>
-                            <Border Style="{StaticResource CardStyle}" Margin="8,0,0,10" Padding="15,13">
+                            <Border Style="{StaticResource CardStyle}" Margin="7,0,0,10" Padding="15,13">
                                 <Grid>
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBlock Text="DISM 系統映像修復" FontSize="14" FontWeight="SemiBold" Foreground="White"/>
-                                        <Border Style="{StaticResource InfoTipBadge}" ToolTip="執行 DISM /Online /Cleanup-Image /RestoreHealth，從 Windows Update 修復底層系統元件存放區（需管理員權限）。">
-                                            <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,8,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="DISM 系統映像修復" FontSize="14" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis"/>
+                                        <Border Grid.Column="1" Style="{StaticResource InfoTipBadge}" ToolTip="執行 DISM /Online /Cleanup-Image /RestoreHealth，從 Windows Update 修復底層系統元件存放區（需管理員權限）。">
+                                            <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                         </Border>
-                                    </StackPanel>
-                                    <Button Content="執行" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Right" Padding="16,6" Click="BtnRunDism_Click"/>
+                                    </Grid>
+                                    <Button Grid.Column="1" Content="執行" Style="{StaticResource SecondaryButton}" Padding="16,6" Click="BtnRunDism_Click"/>
                                 </Grid>
                             </Border>
                         </UniformGrid>
 
                         <Border Style="{StaticResource CardStyle}" Padding="15,13">
                             <Grid>
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="重新啟動檔案總管 (explorer.exe)" FontSize="14" FontWeight="SemiBold" Foreground="White"/>
-                                    <Border Style="{StaticResource InfoTipBadge}" ToolTip="套用經典右鍵選單、副檔名或工作列設定後，點此即可立刻生效免重開機。">
-                                        <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,10,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="重新啟動檔案總管 (explorer.exe)" FontSize="14" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis"/>
+                                    <Border Grid.Column="1" Style="{StaticResource InfoTipBadge}" ToolTip="套用經典右鍵選單、副檔名或工作列設定後，點此即可立刻生效免重開機。">
+                                        <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                     </Border>
-                                </StackPanel>
-                                <Button Content="立即重啟" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Right" Padding="16,6" Click="BtnRestartExplorer_Click"/>
+                                </Grid>
+                                <Button Grid.Column="1" Content="立即重啟" Style="{StaticResource PrimaryButton}" Padding="16,6" Click="BtnRestartExplorer_Click"/>
                             </Grid>
                         </Border>
                     </StackPanel>
@@ -1111,22 +1421,22 @@
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,14">
                             <TextBlock Text="備份與自動維護" FontSize="23" FontWeight="Bold" Foreground="White"/>
                             <Border Style="{StaticResource InfoTipBadge}" ToolTip="管理登錄檔備份快照與 Windows 系統還原點，並可設定原生 Windows 工作排程定期自動維護電腦。">
-                                <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
                         </StackPanel>
 
                         <Grid Margin="0,0,0,16">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <Border Background="{StaticResource BgInput}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="4" HorizontalAlignment="Left">
+                            <Border Grid.Column="0" Background="{StaticResource BgInput}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="4" HorizontalAlignment="Left" Margin="0,0,10,0">
                                 <StackPanel Orientation="Horizontal">
                                     <RadioButton x:Name="SubBackupSnapshots" Style="{StaticResource SubTabStyle}" GroupName="BackupSub" Content="快照與系統還原" IsChecked="True" Checked="BackupSubTab_Checked"/>
                                     <RadioButton x:Name="SubBackupAuto" Style="{StaticResource SubTabStyle}" GroupName="BackupSub" Content="定期自動維護" Checked="BackupSubTab_Checked"/>
                                 </StackPanel>
                             </Border>
-                            <StackPanel x:Name="ActionsBackupSnapshots" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <StackPanel x:Name="ActionsBackupSnapshots" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                 <Button Content="建立還原點" Style="{StaticResource EmeraldButton}" Margin="0,0,8,0" Click="BtnCreateRestorePoint_Click"/>
                                 <Button Content="Windows 系統還原" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="BtnOpenWinRestore_Click"/>
                                 <Button Content="備份資料夾" Style="{StaticResource SecondaryButton}" Click="BtnOpenBackupFolder_Click"/>
@@ -1144,11 +1454,11 @@
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
-                                                <StackPanel VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding Description}" FontSize="14" FontWeight="SemiBold" Foreground="White"/>
+                                                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                                    <TextBlock Text="{Binding Description}" ToolTip="{Binding Description}" FontSize="14" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis"/>
                                                     <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
                                                         <TextBlock Text="{Binding CreatedAtFormatted}" FontSize="12" Foreground="#38BDF8" Margin="0,0,14,0"/>
-                                                        <TextBlock Text="{Binding SummaryText}" FontSize="12" Foreground="{StaticResource TextSecondary}"/>
+                                                        <TextBlock Text="{Binding SummaryText}" ToolTip="{Binding SummaryText}" FontSize="12" Foreground="{StaticResource TextSecondary}" TextTrimming="CharacterEllipsis"/>
                                                     </StackPanel>
                                                 </StackPanel>
                                                 <Button Grid.Column="1" Content="還原此快照" Style="{StaticResource PrimaryButton}" Padding="14,7" FontSize="12.5" Click="BtnRestoreSnapshot_Click"/>
@@ -1169,23 +1479,39 @@
                             <Border Style="{StaticResource CardStyle}" Margin="0,0,0,12" Padding="18,13">
                                 <StackPanel>
                                     <Grid Margin="0,0,0,10">
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <TextBlock Text="隨 Windows 開機自動常駐系統匣" FontSize="14" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center"/>
-                                            <Border Style="{StaticResource InfoTipBadge}" ToolTip="開機登入時以 --minimized 靜默啟動並隱藏於右下角系統匣，不彈出干擾視窗，立即啟用智慧記憶體自動監控與個人記憶設定。">
-                                                <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,10,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="隨 Windows 開機自動常駐系統匣" FontSize="14" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                            <Border Grid.Column="1" Style="{StaticResource InfoTipBadge}" ToolTip="開機登入時以 --minimized 靜默啟動並隱藏於右下角系統匣，不彈出干擾視窗，立即啟用智慧記憶體自動監控與個人記憶設定。">
+                                                <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                             </Border>
-                                        </StackPanel>
-                                        <CheckBox x:Name="ChkStartWithWindows" Style="{StaticResource ToggleSwitch}" HorizontalAlignment="Right" Checked="ChkStartWithWindows_Changed" Unchecked="ChkStartWithWindows_Changed"/>
+                                        </Grid>
+                                        <CheckBox x:Name="ChkStartWithWindows" Grid.Column="1" Style="{StaticResource ToggleSwitch}" Checked="ChkStartWithWindows_Changed" Unchecked="ChkStartWithWindows_Changed"/>
                                     </Grid>
                                     <Border Height="1" Background="#23314A" Margin="0,0,0,10"/>
                                     <Grid>
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <TextBlock Text="啟動時自動檢查 GitHub 新版本" FontSize="14" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center"/>
-                                            <Border Style="{StaticResource InfoTipBadge}" ToolTip="每次開啟 WinPulse 時靜默檢查 GitHub Releases 是否有更新版本；僅在發現新版時於總覽頂部顯示輕量提示，絕不彈窗打擾。">
-                                                <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,10,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="啟動時自動檢查 GitHub 新版本" FontSize="14" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                            <Border Grid.Column="1" Style="{StaticResource InfoTipBadge}" ToolTip="每次開啟 WinPulse 時靜默檢查 GitHub Releases 是否有更新版本；僅在發現新版時於總覽頂部顯示輕量提示，絕不彈窗打擾。">
+                                                <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                             </Border>
-                                        </StackPanel>
-                                        <CheckBox x:Name="ChkAutoCheckUpdates" IsChecked="True" Style="{StaticResource ToggleSwitch}" HorizontalAlignment="Right" Checked="ChkAutoCheckUpdates_Changed" Unchecked="ChkAutoCheckUpdates_Changed"/>
+                                        </Grid>
+                                        <CheckBox x:Name="ChkAutoCheckUpdates" Grid.Column="1" IsChecked="True" Style="{StaticResource ToggleSwitch}" Checked="ChkAutoCheckUpdates_Changed" Unchecked="ChkAutoCheckUpdates_Changed"/>
                                     </Grid>
                                 </StackPanel>
                             </Border>
@@ -1197,17 +1523,21 @@
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel>
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,6">
-                                            <Border x:Name="AutoMaintStatusPill" Background="#182234" BorderBrush="#475569" BorderThickness="1" CornerRadius="10" Padding="9,2" Margin="0,0,10,0">
+                                    <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                        <Grid Margin="0,0,0,6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Border x:Name="AutoMaintStatusPill" Grid.Column="0" Background="#182234" BorderBrush="#475569" BorderThickness="1" CornerRadius="10" Padding="9,2" Margin="0,0,10,0" VerticalAlignment="Center">
                                                 <TextBlock x:Name="TxtAutoMaintBadge" Text="● 未啟用" FontSize="11.5" FontWeight="SemiBold" Foreground="#94A3B8"/>
                                             </Border>
-                                            <TextBlock x:Name="TxtAutoMaintSummary" Text="尚未啟用定期自動維護排程" FontSize="14" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center"/>
-                                        </StackPanel>
-                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock x:Name="TxtAutoMaintSummary" Grid.Column="1" Text="尚未啟用定期自動維護排程" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" FontSize="14" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                        </Grid>
+                                        <WrapPanel Orientation="Horizontal">
                                             <TextBlock x:Name="TxtAutoMaintNext" Text="下次執行：-" FontSize="12" Foreground="#38BDF8" Margin="0,0,18,0"/>
                                             <TextBlock x:Name="TxtAutoMaintLast" Text="上次執行：-" FontSize="12" Foreground="{StaticResource TextSecondary}"/>
-                                        </StackPanel>
+                                        </WrapPanel>
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                         <Button Content="立即測試執行" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="BtnRunAutoMaintNow_Click"/>
@@ -1220,13 +1550,17 @@
                             <Border Style="{StaticResource CardStyle}" Padding="20,16">
                                 <StackPanel>
                                     <Grid Margin="0,0,0,16">
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                                             <TextBlock Text="排程頻率" FontSize="14" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center"/>
-                                            <Border Style="{StaticResource InfoTipBadge}" ToolTip="透過 Windows 原生工作排程器註冊任務，完全不需常駐背景程式或消耗記憶體。">
-                                                <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            <Border Style="{StaticResource InfoTipBadge}" ToolTip="透過 Windows 原生工作排程器註冊無頭維護任務（--run-maintenance），完全不需常駐背景程式，設定檔儲存於 maintenance_config.json。">
+                                                <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                             </Border>
                                         </StackPanel>
-                                        <ComboBox x:Name="CmbAutoMaintFreq" Width="230" Height="34" HorizontalAlignment="Right" SelectedIndex="0">
+                                        <ComboBox x:Name="CmbAutoMaintFreq" Grid.Column="1" Width="230" Height="34" SelectedIndex="0">
                                             <ComboBoxItem Content="每週日 03:00（推薦）" Tag="weekly_sun"/>
                                             <ComboBoxItem Content="每週一 12:00" Tag="weekly_mon"/>
                                             <ComboBoxItem Content="每 3 天 03:00" Tag="every_3days"/>
@@ -1238,37 +1572,61 @@
 
                                     <Border Background="#0D1424" BorderBrush="#1F2C43" BorderThickness="1" CornerRadius="8" Padding="14,10" Margin="0,0,0,8">
                                         <Grid>
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <TextBlock Text="清理使用者與系統暫存檔" FontSize="13.5" Foreground="White" VerticalAlignment="Center"/>
-                                                <Border Style="{StaticResource InfoTipBadge}" ToolTip="安全清理 %TEMP% 與 C:\Windows\Temp 中的過期暫存垃圾，使用中檔案自動略過。">
-                                                    <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Grid Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="清理使用者與系統暫存檔" FontSize="13.5" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                <Border Grid.Column="1" Style="{StaticResource InfoTipBadge}" ToolTip="安全清理使用者與系統 Temp 中的過期暫存垃圾（自動略過符號連結與使用中檔案）。">
+                                                    <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                 </Border>
-                                            </StackPanel>
-                                            <CheckBox x:Name="ChkAutoTemp" IsChecked="True" Style="{StaticResource ToggleSwitch}" HorizontalAlignment="Right"/>
+                                            </Grid>
+                                            <CheckBox x:Name="ChkAutoTemp" Grid.Column="1" IsChecked="True" Style="{StaticResource ToggleSwitch}"/>
                                         </Grid>
                                     </Border>
 
                                     <Border Background="#0D1424" BorderBrush="#1F2C43" BorderThickness="1" CornerRadius="8" Padding="14,10" Margin="0,0,0,8">
                                         <Grid>
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <TextBlock Text="清除 DNS 解析快取" FontSize="13.5" Foreground="White" VerticalAlignment="Center"/>
-                                                <Border Style="{StaticResource InfoTipBadge}" ToolTip="定期執行 ipconfig /flushdns 維持網頁解析順暢。">
-                                                    <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Grid Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="清除 DNS 解析快取" FontSize="13.5" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                <Border Grid.Column="1" Style="{StaticResource InfoTipBadge}" ToolTip="定期執行 ipconfig /flushdns 維持網頁解析順暢。">
+                                                    <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                 </Border>
-                                            </StackPanel>
-                                            <CheckBox x:Name="ChkAutoDns" IsChecked="True" Style="{StaticResource ToggleSwitch}" HorizontalAlignment="Right"/>
+                                            </Grid>
+                                            <CheckBox x:Name="ChkAutoDns" Grid.Column="1" IsChecked="True" Style="{StaticResource ToggleSwitch}"/>
                                         </Grid>
                                     </Border>
 
                                     <Border Background="#0D1424" BorderBrush="#1F2C43" BorderThickness="1" CornerRadius="8" Padding="14,10" Margin="0,0,0,16">
                                         <Grid>
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <TextBlock Text="C 槽 SSD TRIM 智慧維護" FontSize="13.5" Foreground="White" VerticalAlignment="Center"/>
-                                                <Border Style="{StaticResource InfoTipBadge}" ToolTip="定期執行 Optimize-Volume -DriveLetter C -ReTrim 維持固態硬碟寫入效率（需以管理員權限啟用排程）。">
-                                                    <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" Foreground="#CBD5E1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Grid Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="系統碟 SSD/HDD 智慧最佳化" FontSize="13.5" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                <Border Grid.Column="1" Style="{StaticResource InfoTipBadge}" ToolTip="定期執行系統碟最佳化（SSD 執行安全 TRIM、HDD 執行重組，需以管理員權限啟用排程）。">
+                                                    <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                 </Border>
-                                            </StackPanel>
-                                            <CheckBox x:Name="ChkAutoTrim" IsChecked="True" Style="{StaticResource ToggleSwitch}" HorizontalAlignment="Right"/>
+                                            </Grid>
+                                            <CheckBox x:Name="ChkAutoTrim" Grid.Column="1" IsChecked="True" Style="{StaticResource ToggleSwitch}"/>
                                         </Grid>
                                     </Border>
 
@@ -1283,71 +1641,79 @@
                 </Grid>
             </ScrollViewer>
 
-            <!-- ==================== 底部精簡結果總結列 ＋ 可點擊詳細內容 ==================== -->
-            <Border Grid.Row="1" Background="#090E1A" BorderBrush="#1A2438" BorderThickness="0,1,0,0" Padding="22,10">
+            <!-- ==================== 底部精簡結果總結列 ＋ 固定高度進度條槽（零跳動） ==================== -->
+            <Border Grid.Row="2" Background="#090E1A" BorderBrush="#1A2438" BorderThickness="0,1,0,0">
                 <StackPanel>
-                    <ProgressBar x:Name="MainProgressBar" Height="3" Margin="0,0,0,8" Value="0" Maximum="100" Visibility="Collapsed"/>
+                    <!-- 固定預留 3px 進度條槽，透過 Hidden 切換避免內容視窗上下跳動 -->
+                    <ProgressBar x:Name="MainProgressBar" Height="3" Value="0" Maximum="100" Visibility="Hidden"/>
 
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
+                    <StackPanel Margin="22,8,22,10">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
 
-                        <Border x:Name="StatusPillBorder" Grid.Column="0" Background="#162A24" BorderBrush="#10B981" BorderThickness="1" CornerRadius="12" Padding="10,3" VerticalAlignment="Center" Margin="0,0,12,0">
-                            <TextBlock x:Name="TxtStatusBadge" Text="● 就緒" FontSize="12" FontWeight="SemiBold" Foreground="#34D399"/>
-                        </Border>
+                            <Border x:Name="StatusPillBorder" Grid.Column="0" Background="#182234" BorderBrush="#475569" BorderThickness="1" CornerRadius="12" Padding="10,3" VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock x:Name="TxtStatusBadge" Text="● 就緒" FontSize="12" FontWeight="SemiBold" Foreground="#94A3B8"/>
+                            </Border>
 
-                        <TextBlock x:Name="TxtStatusMessage"
-                                   Grid.Column="1"
-                                   Text="系統就緒，隨時可執行優化或掃描。"
-                                   FontSize="13"
-                                   Foreground="#E2E8F0"
-                                   VerticalAlignment="Center"
-                                   TextTrimming="CharacterEllipsis"/>
+                            <TextBlock x:Name="TxtStatusMessage"
+                                       Grid.Column="1"
+                                       Text="系統就緒，隨時可執行優化或掃描。"
+                                       FontSize="13"
+                                       Foreground="#E2E8F0"
+                                       VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis"
+                                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
 
-                        <Button x:Name="BtnToggleDetails"
-                                Grid.Column="2"
-                                Content="詳細內容 ▴"
-                                Style="{StaticResource SecondaryButton}"
-                                Padding="12,5"
-                                FontSize="12"
-                                Margin="12,0,0,0"
-                                Click="BtnToggleDetails_Click"/>
-                    </Grid>
-
-                    <Border x:Name="DetailsLogPanel"
-                            Visibility="Collapsed"
-                            Margin="0,10,0,0"
-                            Background="#070B14"
-                            BorderBrush="#1A2438"
-                            BorderThickness="1"
-                            CornerRadius="8"
-                            Padding="10">
-                        <Grid Height="150">
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="*"/>
-                            </Grid.RowDefinitions>
-                            <Grid Grid.Row="0" Margin="0,0,0,6">
-                                <TextBlock Text="詳細執行紀錄" FontSize="12" FontWeight="SemiBold" Foreground="#94A3B8" VerticalAlignment="Center"/>
-                                <Button Content="清除紀錄" Style="{StaticResource SecondaryButton}" Padding="10,3" FontSize="11" HorizontalAlignment="Right" Click="BtnClearLog_Click"/>
-                            </Grid>
-                            <TextBox x:Name="TxtLogOutput"
-                                     Grid.Row="1"
-                                     IsReadOnly="True"
-                                     AcceptsReturn="True"
-                                     TextWrapping="Wrap"
-                                     VerticalScrollBarVisibility="Auto"
-                                     Background="Transparent"
-                                     Foreground="#CBD5E1"
-                                     BorderThickness="0"
-                                     FontFamily="Consolas, Microsoft JhengHei UI"
-                                     FontSize="12"
-                                     Padding="2"/>
+                            <Button x:Name="BtnToggleDetails"
+                                    Grid.Column="2"
+                                    Content="詳細內容 ▴"
+                                    Style="{StaticResource SecondaryButton}"
+                                    Padding="12,5"
+                                    FontSize="12"
+                                    Margin="12,0,0,0"
+                                    Click="BtnToggleDetails_Click"/>
                         </Grid>
-                    </Border>
+
+                        <Border x:Name="DetailsLogPanel"
+                                Visibility="Collapsed"
+                                Margin="0,10,0,0"
+                                Background="#070B14"
+                                BorderBrush="#1A2438"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="10">
+                            <Grid Height="150">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+                                <Grid Grid.Row="0" Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="詳細執行紀錄" FontSize="12" FontWeight="SemiBold" Foreground="#94A3B8" VerticalAlignment="Center"/>
+                                    <Button Grid.Column="1" Content="清除紀錄" Style="{StaticResource SecondaryButton}" Padding="10,3" FontSize="11" Click="BtnClearLog_Click"/>
+                                </Grid>
+                                <TextBox x:Name="TxtLogOutput"
+                                         Grid.Row="1"
+                                         IsReadOnly="True"
+                                         AcceptsReturn="True"
+                                         TextWrapping="Wrap"
+                                         VerticalScrollBarVisibility="Auto"
+                                         Background="Transparent"
+                                         Foreground="#CBD5E1"
+                                         BorderThickness="0"
+                                         FontFamily="Consolas, Microsoft JhengHei UI"
+                                         FontSize="12"
+                                         Padding="2"/>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
                 </StackPanel>
             </Border>
         </Grid>

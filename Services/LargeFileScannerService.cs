@@ -22,11 +22,12 @@ public sealed class LargeFileScannerService
         {
             var roots = ResolveRoots(scopeKey);
             var candidates = new List<LargeFileItem>();
+            var visitedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var root in roots)
             {
                 if (!Directory.Exists(root)) continue;
-                ScanDirectoryRecursive(root, minBytes, candidates, ct);
+                ScanDirectoryRecursive(root, minBytes, candidates, visitedPaths, ct);
             }
 
             var top = candidates
@@ -43,21 +44,25 @@ public sealed class LargeFileScannerService
     {
         if (scopeKey == "user_folders")
         {
-            var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            return
+            return DuplicateAndEmptyCleanerService.NormalizeAndPruneRoots(
             [
-                Path.Combine(profile, "Downloads"),
+                DuplicateAndEmptyCleanerService.GetDownloadsFolderPath(),
                 Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
                 Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
                 Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
                 Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)
-            ];
+            ]);
         }
 
-        return [scopeKey];
+        return DuplicateAndEmptyCleanerService.NormalizeAndPruneRoots([scopeKey]);
     }
 
-    private static void ScanDirectoryRecursive(string dir, long minBytes, List<LargeFileItem> results, CancellationToken ct)
+    private static void ScanDirectoryRecursive(
+        string dir,
+        long minBytes,
+        List<LargeFileItem> results,
+        HashSet<string> visitedPaths,
+        CancellationToken ct)
     {
         if (ct.IsCancellationRequested) return;
 
@@ -69,12 +74,20 @@ public sealed class LargeFileScannerService
                 try
                 {
                     var fi = new FileInfo(file);
+                    // Skip OneDrive / cloud placeholders and reparse points so 0-byte cloud files aren't misreported as huge local files
+                    if ((fi.Attributes & DuplicateAndEmptyCleanerService.CloudPlaceholderMask) != 0)
+                        continue;
+
                     if (fi.Length >= minBytes)
                     {
+                        var canonical = Path.GetFullPath(fi.FullName);
+                        if (!visitedPaths.Add(canonical))
+                            continue;
+
                         results.Add(new LargeFileItem
                         {
                             FileName = fi.Name,
-                            FullPath = fi.FullName,
+                            FullPath = canonical,
                             DirectoryPath = fi.DirectoryName ?? "",
                             SizeBytes = fi.Length,
                             LastModified = fi.LastWriteTime
@@ -90,9 +103,9 @@ public sealed class LargeFileScannerService
                 try
                 {
                     var di = new DirectoryInfo(subDir);
-                    if ((di.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                    if ((di.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Offline)) != 0) continue;
                     if (ExcludedDirNames.Contains(di.Name)) continue;
-                    ScanDirectoryRecursive(subDir, minBytes, results, ct);
+                    ScanDirectoryRecursive(subDir, minBytes, results, visitedPaths, ct);
                 }
                 catch { /* skip */ }
             }
@@ -103,6 +116,6 @@ public sealed class LargeFileScannerService
     public static void RevealInExplorer(string fullPath)
     {
         if (!File.Exists(fullPath)) return;
-        Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{fullPath}\"") { UseShellExecute = true });
+        using var _ = Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{fullPath}\"") { UseShellExecute = true });
     }
 }

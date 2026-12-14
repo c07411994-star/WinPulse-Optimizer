@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -7,10 +8,28 @@ namespace WinPulseOptimizer;
 
 public partial class MiniMonitorWindow : Window
 {
+    private const double EstimatedWidth = 220;
+    private const string BoostIconGlyph = "\uE950";
+
+    private static readonly SolidColorBrush BrushCpuOk = FreezeBrush("#38BDF8");
+    private static readonly SolidColorBrush BrushRamOk = FreezeBrush("#34D399");
+    private static readonly SolidColorBrush BrushWarn = FreezeBrush("#F59E0B");
+    private static readonly SolidColorBrush BrushHigh = FreezeBrush("#EF4444");
+    private static readonly FontFamily TextFont = new("Microsoft JhengHei UI");
+    private static readonly FontFamily IconFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+
     private readonly Func<Task<double>> _onQuickBoost;
     private readonly Action _onRestoreMain;
     private readonly Action _onHidden;
     private readonly Action<double, double>? _onPositionSaved;
+    private bool _allowClose;
+
+    private static SolidColorBrush FreezeBrush(string hex)
+    {
+        var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+        brush.Freeze();
+        return brush;
+    }
 
     public MiniMonitorWindow(
         Func<Task<double>> onQuickBoost,
@@ -26,8 +45,11 @@ public partial class MiniMonitorWindow : Window
         _onHidden = onHidden;
         _onPositionSaved = onPositionSaved;
 
+        Closing += MiniMonitorWindow_Closing;
+
         var area = SystemParameters.WorkArea;
-        double defaultLeft = area.Right - Width - 20;
+        double estW = double.IsNaN(Width) ? EstimatedWidth : Width;
+        double defaultLeft = area.Right - estW - 20;
         double defaultTop = area.Top + 20;
 
         double targetLeft = savedLeft ?? defaultLeft;
@@ -39,7 +61,7 @@ public partial class MiniMonitorWindow : Window
         double vRight = vLeft + SystemParameters.VirtualScreenWidth;
         double vBottom = vTop + SystemParameters.VirtualScreenHeight;
 
-        if (targetLeft < vLeft || targetLeft + Width > vRight || targetTop < vTop || targetTop + Height > vBottom)
+        if (targetLeft < vLeft || targetLeft + estW > vRight || targetTop < vTop || targetTop + Height > vBottom)
         {
             targetLeft = defaultLeft;
             targetTop = defaultTop;
@@ -49,28 +71,56 @@ public partial class MiniMonitorWindow : Window
         Top = targetTop;
     }
 
+    private void MiniMonitorWindow_Closing(object? sender, CancelEventArgs e)
+    {
+        if (!_allowClose)
+        {
+            e.Cancel = true;
+            Hide();
+            _onHidden();
+        }
+    }
+
+    public void ForceClose()
+    {
+        _allowClose = true;
+        Close();
+    }
+
     public void UpdateTelemetry(LiveTelemetrySnapshot snap)
     {
         TxtMiniCpu.Text = $"{snap.CpuUsagePercent}%";
-        TxtMiniCpu.Foreground = PickBrush(snap.CpuUsagePercent, "#38BDF8", "#F59E0B", "#EF4444");
+        TxtMiniCpu.Foreground = PickBrush(snap.CpuUsagePercent, BrushCpuOk);
 
         TxtMiniRam.Text = $"{snap.RamUsagePercent}%";
-        TxtMiniRam.Foreground = PickBrush(snap.RamUsagePercent, "#34D399", "#F59E0B", "#EF4444");
+        TxtMiniRam.Foreground = PickBrush(snap.RamUsagePercent, BrushRamOk);
     }
 
-    private static SolidColorBrush PickBrush(int pct, string okHex, string warnHex, string highHex)
+    private static SolidColorBrush PickBrush(int pct, SolidColorBrush okBrush)
     {
-        string hex = pct >= 88 ? highHex : (pct >= 75 ? warnHex : okHex);
-        return new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+        if (pct >= 88) return BrushHigh;
+        if (pct >= 75) return BrushWarn;
+        return okBrush;
     }
 
     private void Root_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.ButtonState == MouseButtonState.Pressed)
+        if (e.ButtonState != MouseButtonState.Pressed) return;
+
+        double prevLeft = Left;
+        double prevTop = Top;
+        try
         {
             DragMove();
-            _onPositionSaved?.Invoke(Left, Top);
         }
+        catch (InvalidOperationException)
+        {
+            // 滑鼠按鍵在呼叫 DragMove 前已放開，安全忽略
+            return;
+        }
+
+        if (Math.Abs(Left - prevLeft) > 0.5 || Math.Abs(Top - prevTop) > 0.5)
+            _onPositionSaved?.Invoke(Left, Top);
     }
 
     private void BtnOpenMain_Click(object sender, RoutedEventArgs e) => _onRestoreMain();
@@ -78,21 +128,33 @@ public partial class MiniMonitorWindow : Window
     private async void BtnMiniBoost_Click(object sender, RoutedEventArgs e)
     {
         BtnMiniBoost.IsEnabled = false;
-        TxtMiniBoostLabel.FontFamily = new FontFamily("Microsoft JhengHei UI");
+        TxtMiniBoostLabel.FontFamily = TextFont;
         TxtMiniBoostLabel.FontSize = 10;
         TxtMiniBoostLabel.Text = "...";
         try
         {
             double freedMb = await _onQuickBoost();
+            if (_allowClose) return;
             TxtMiniBoostLabel.Text = freedMb > 0 ? $"+{freedMb:0}M" : "OK";
             await Task.Delay(2200);
         }
+        catch
+        {
+            if (!_allowClose)
+            {
+                TxtMiniBoostLabel.Text = "!";
+                await Task.Delay(1200);
+            }
+        }
         finally
         {
-            TxtMiniBoostLabel.FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
-            TxtMiniBoostLabel.FontSize = 10.5;
-            TxtMiniBoostLabel.Text = "\uE945";
-            BtnMiniBoost.IsEnabled = true;
+            if (!_allowClose)
+            {
+                TxtMiniBoostLabel.FontFamily = IconFont;
+                TxtMiniBoostLabel.FontSize = 10.5;
+                TxtMiniBoostLabel.Text = BoostIconGlyph;
+                BtnMiniBoost.IsEnabled = true;
+            }
         }
     }
 

@@ -24,12 +24,31 @@ public sealed class DiskOptimizeService
         var script = @"
 $disks = @{}
 try {
-    $phys = Get-PhysicalDisk -ErrorAction SilentlyContinue
-    foreach ($d in Get-Disk -ErrorAction SilentlyContinue) {
-        $match = $phys | Where-Object { $_.DeviceId -eq [string]$d.Number -or $_.FriendlyName -eq $d.FriendlyName } | Select-Object -First 1
+    $phys = @(Get-PhysicalDisk -ErrorAction SilentlyContinue)
+    foreach ($d in @(Get-Disk -ErrorAction SilentlyContinue)) {
+        $match = $null
+        if ($d.UniqueId) {
+            $match = $phys | Where-Object { $_.UniqueId -eq $d.UniqueId } | Select-Object -First 1
+        }
+        if (-not $match -and $d.SerialNumber) {
+            $sn = ([string]$d.SerialNumber).Trim()
+            if ($sn) {
+                $match = $phys | Where-Object { ([string]$_.SerialNumber).Trim() -eq $sn } | Select-Object -First 1
+            }
+        }
+        if (-not $match) {
+            $match = $phys | Where-Object { $_.DeviceId -eq [string]$d.Number } | Select-Object -First 1
+        }
+
+        $bus = if ($d.BusType) { [string]$d.BusType } else { 'Unknown' }
+        $media = if ($match -and $match.MediaType) { [string]$match.MediaType } else { 'Unspecified' }
+        if ($media -eq 'Unspecified' -and $bus -eq 'NVMe') {
+            $media = 'SSD'
+        }
+
         $disks[$d.Number] = @{
-            MediaType = if ($match -and $match.MediaType) { [string]$match.MediaType } else { 'Unspecified' }
-            BusType = if ($d.BusType) { [string]$d.BusType } else { 'Unknown' }
+            MediaType = $media
+            BusType = $bus
             FriendlyName = [string]$d.FriendlyName
             HealthStatus = if ($match -and $match.HealthStatus) { [string]$match.HealthStatus } else { [string]$d.HealthStatus }
         }
@@ -37,7 +56,7 @@ try {
 } catch {}
 
 $out = @()
-foreach ($v in Get-Volume | Where-Object { $_.DriveLetter -and $_.DriveType -eq 'Fixed' } | Sort-Object DriveLetter) {
+foreach ($v in @(Get-Volume | Where-Object { $_.DriveLetter -and $_.DriveType -eq 'Fixed' } | Sort-Object DriveLetter)) {
     $dl = [string]$v.DriveLetter
     $info = $null
     try {
@@ -58,7 +77,7 @@ foreach ($v in Get-Volume | Where-Object { $_.DriveLetter -and $_.DriveType -eq 
         HealthStatus = if ($info) { $info.HealthStatus } else { 'Unknown' }
     }
 }
-$out | ConvertTo-Json -Compress
+ConvertTo-Json -InputObject @($out) -Compress
 ";
 
         var res = await ProcessRunner.RunPowerShellAsync(script);
@@ -66,29 +85,53 @@ $out | ConvertTo-Json -Compress
         {
             try
             {
-                var json = res.StdOut.Trim();
-                List<PsVolumeDiskInfo>? parsed = json.StartsWith('[')
-                    ? JsonSerializer.Deserialize<List<PsVolumeDiskInfo>>(json)
-                    : [JsonSerializer.Deserialize<PsVolumeDiskInfo>(json)!];
+                var rawOut = res.StdOut.Trim();
+                // Strip any PowerShell warning preamble before JSON payload
+                int arrayIdx = rawOut.IndexOf('[');
+                int objIdx = rawOut.IndexOf('{');
+                int jsonStart = (arrayIdx >= 0 && (objIdx < 0 || arrayIdx < objIdx)) ? arrayIdx : objIdx;
 
-                if (parsed is not null)
+                if (jsonStart >= 0)
                 {
-                    foreach (var p in parsed.Where(x => !string.IsNullOrWhiteSpace(x?.DriveLetter)))
+                    var json = rawOut[jsonStart..];
+                    List<PsVolumeDiskInfo>? parsed = json.StartsWith('[')
+                        ? JsonSerializer.Deserialize<List<PsVolumeDiskInfo>>(json)
+                        : [JsonSerializer.Deserialize<PsVolumeDiskInfo>(json)!];
+
+                    if (parsed is not null)
                     {
-                        int pct = p.SizeGB > 0 ? (int)Math.Round((p.SizeGB - p.FreeGB) * 100.0 / p.SizeGB) : 0;
-                        results.Add(new DiskOptimizeItem
+                        foreach (var p in parsed.Where(x => !string.IsNullOrWhiteSpace(x?.DriveLetter)))
                         {
-                            DriveLetter = p.DriveLetter!.Trim(),
-                            VolumeLabel = p.FileSystemLabel ?? "",
-                            FileSystem = string.IsNullOrWhiteSpace(p.FileSystem) ? "NTFS" : p.FileSystem,
-                            MediaType = string.IsNullOrWhiteSpace(p.MediaType) ? "Unspecified" : p.MediaType,
-                            BusType = string.IsNullOrWhiteSpace(p.BusType) ? "未知" : p.BusType,
-                            ModelName = p.FriendlyName ?? "",
-                            HealthStatus = string.IsNullOrWhiteSpace(p.HealthStatus) ? "Unknown" : p.HealthStatus,
-                            TotalGb = p.SizeGB,
-                            FreeGb = p.FreeGB,
-                            UsagePercent = pct
-                        });
+                            // Skip BitLocker-locked or RAW unformatted volumes (Size <= 0 or empty FileSystem)
+                            if (p.SizeGB <= 0 || string.IsNullOrWhiteSpace(p.FileSystem))
+                            {
+                                log?.Invoke($"[提示] 已略過已鎖定（BitLocker）或未格式化的磁碟槽：{p.DriveLetter!.Trim()}:");
+                                continue;
+                            }
+
+                            var busType = string.IsNullOrWhiteSpace(p.BusType) ? "未知" : p.BusType.Trim();
+                            var mediaType = string.IsNullOrWhiteSpace(p.MediaType) ? "Unspecified" : p.MediaType.Trim();
+                            if (mediaType.Equals("Unspecified", StringComparison.OrdinalIgnoreCase) &&
+                                busType.Equals("NVMe", StringComparison.OrdinalIgnoreCase))
+                            {
+                                mediaType = "SSD";
+                            }
+
+                            int pct = p.SizeGB > 0 ? (int)Math.Round((p.SizeGB - p.FreeGB) * 100.0 / p.SizeGB) : 0;
+                            results.Add(new DiskOptimizeItem
+                            {
+                                DriveLetter = p.DriveLetter!.Trim(),
+                                VolumeLabel = p.FileSystemLabel ?? "",
+                                FileSystem = p.FileSystem.Trim(),
+                                MediaType = mediaType,
+                                BusType = busType,
+                                ModelName = p.FriendlyName ?? "",
+                                HealthStatus = string.IsNullOrWhiteSpace(p.HealthStatus) ? "Unknown" : p.HealthStatus,
+                                TotalGb = p.SizeGB,
+                                FreeGb = p.FreeGB,
+                                UsagePercent = Math.Clamp(pct, 0, 100)
+                            });
+                        }
                     }
                 }
             }
@@ -103,6 +146,9 @@ $out | ConvertTo-Json -Compress
             const double gb = 1024d * 1024d * 1024d;
             foreach (var d in DriveInfo.GetDrives().Where(x => x.IsReady && x.DriveType == DriveType.Fixed))
             {
+                if (d.TotalSize <= 0 || string.IsNullOrWhiteSpace(d.DriveFormat))
+                    continue;
+
                 double total = Math.Round(d.TotalSize / gb, 1);
                 double free = Math.Round(d.AvailableFreeSpace / gb, 1);
                 int pct = d.TotalSize > 0 ? (int)Math.Round((d.TotalSize - d.AvailableFreeSpace) * 100.0 / d.TotalSize) : 0;
@@ -117,7 +163,7 @@ $out | ConvertTo-Json -Compress
                     HealthStatus = "Unknown",
                     TotalGb = total,
                     FreeGb = free,
-                    UsagePercent = pct
+                    UsagePercent = Math.Clamp(pct, 0, 100)
                 });
             }
         }
@@ -128,6 +174,14 @@ $out | ConvertTo-Json -Compress
 
     public async Task<bool> OptimizeDriveAsync(DiskOptimizeItem disk, bool dryRun, Action<string>? log = null)
     {
+        if (disk.TotalGb <= 0 || string.IsNullOrWhiteSpace(disk.FileSystem) ||
+            disk.FileSystem.Equals("RAW", StringComparison.OrdinalIgnoreCase))
+        {
+            disk.StatusText = "已鎖定或未格式化";
+            log?.Invoke($"[略過] {disk.DriveLetter}: 為已鎖定或未格式化磁碟，無法執行最佳化。");
+            return false;
+        }
+
         if (!ProcessRunner.IsAdministrator() && !dryRun)
         {
             disk.StatusText = "需管理員權限";
@@ -155,8 +209,15 @@ $out | ConvertTo-Json -Compress
         if (!string.IsNullOrEmpty(modeFlag))
         {
             res = await ProcessRunner.RunPowerShellAsync(
-                $"Optimize-Volume -DriveLetter '{disk.DriveLetter}' {modeFlag} -Verbose",
+                $"Optimize-Volume -DriveLetter '{disk.DriveLetter}' {modeFlag} -Verbose -ErrorAction Stop",
                 log);
+
+            // Fallback to defrag.exe /O on FAT32/exFAT/virtual disks where Optimize-Volume -ReTrim/-Defrag is unsupported
+            if (!res.Success)
+            {
+                log?.Invoke($"[提示] Optimize-Volume 無法直接處理 {disk.DriveLetter}:（{disk.FileSystem}），改用 defrag.exe /O 嘗試智慧最佳化...");
+                res = await ProcessRunner.RunAsync("defrag.exe", $"{disk.DriveLetter}: /O", log);
+            }
         }
         else
         {
@@ -171,7 +232,7 @@ $out | ConvertTo-Json -Compress
         }
 
         disk.StatusText = "最佳化失敗";
-        log?.Invoke($"[失敗] {disk.DriveLetter}: {actionName}未完成：{res.StdErr}");
+        log?.Invoke($"[失敗] {disk.DriveLetter}: {actionName}未完成：{res.StdErr} {res.StdOut}".Trim());
         return false;
     }
 }

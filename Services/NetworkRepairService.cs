@@ -1,5 +1,8 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Text.RegularExpressions;
 using WinPulseOptimizer.Models;
 
 namespace WinPulseOptimizer.Services;
@@ -37,6 +40,27 @@ public sealed class NetworkRepairService
     public const string HighPerfGuid = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
     public const string UltimatePerfGuid = "e9a42b02-d5df-448d-aa00-03f14749eb61";
 
+    private static readonly Regex PercentRegex = new(
+        @"(\d{1,3}(?:\.\d+)?)\s*%",
+        RegexOptions.Compiled);
+
+    private static readonly Regex GuidRegex = new(
+        @"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})",
+        RegexOptions.Compiled);
+
+    private static readonly Regex UltimatePlanLineRegex = new(
+        @"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s*\([^\)]*(?:終極效能|Ultimate Performance)[^\)]*\)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly Dictionary<string, (string PrimaryV6, string SecondaryV6)> KnownIpv6Presets =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["1.1.1.1"] = ("2606:4700:4700::1111", "2606:4700:4700::1001"),         // Cloudflare
+            ["8.8.8.8"] = ("2001:4860:4860::8888", "2001:4860:4860::8844"),         // Google
+            ["9.9.9.9"] = ("2620:fe::fe", "2620:fe::9"),                            // Quad9
+            ["94.140.14.14"] = ("2a10:50c0::ad1:ff", "2a10:50c0::ad2:ff")           // AdGuard
+        };
+
     public List<NetworkAdapterItem> GetActiveAdapters()
     {
         var results = new List<NetworkAdapterItem>();
@@ -48,23 +72,40 @@ public sealed class NetworkRepairService
                 continue;
 
             var ipProps = nic.GetIPProperties();
-            var dnsList = ipProps.DnsAddresses
-                .Where(ip => ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+            var v4List = ipProps.DnsAddresses
+                .Where(ip => ip.AddressFamily == AddressFamily.InterNetwork)
                 .Select(ip => ip.ToString())
                 .ToList();
+
+            // Include configured global/ULA IPv6 DNS while filtering Windows' unconfigured fec0:0:0:ffff::* site-local defaults
+            var v6List = ipProps.DnsAddresses
+                .Where(ip => ip.AddressFamily == AddressFamily.InterNetworkV6)
+                .Select(ip => ip.ToString())
+                .Where(s => !s.StartsWith("fec0:", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            var combinedDns = v4List.Concat(v6List.Take(2)).ToList();
 
             results.Add(new NetworkAdapterItem
             {
                 Name = nic.Name,
                 Description = nic.Description,
                 Status = "已連線",
-                CurrentDns = dnsList.Count > 0 ? string.Join(", ", dnsList) : "自動 (DHCP)"
+                CurrentDns = combinedDns.Count > 0 ? string.Join(", ", combinedDns) : "自動 (DHCP)"
             });
         }
         return results;
     }
 
-    public async Task<bool> SetDnsPresetAsync(string adapterName, string presetName, string? primary, string? secondary, bool dryRun, Action<string>? log = null)
+    public async Task<bool> SetDnsPresetAsync(
+        string adapterName,
+        string presetName,
+        string? primary,
+        string? secondary,
+        bool dryRun,
+        Action<string>? log = null,
+        string? primaryV6 = null,
+        string? secondaryV6 = null)
     {
         if (!ProcessRunner.IsAdministrator() && !dryRun)
         {
@@ -72,36 +113,74 @@ public sealed class NetworkRepairService
             return false;
         }
 
+        // Auto-resolve matching IPv6 DNS for built-in presets when caller only supplies IPv4
+        if (string.IsNullOrWhiteSpace(primaryV6) &&
+            !string.IsNullOrWhiteSpace(primary) &&
+            KnownIpv6Presets.TryGetValue(primary.Trim(), out var v6Pair))
+        {
+            primaryV6 = v6Pair.PrimaryV6;
+            secondaryV6 = v6Pair.SecondaryV6;
+        }
+
         if (dryRun)
         {
-            log?.Invoke($"[模擬預覽] 將對介面卡「{adapterName}」套用 DNS：{presetName}");
+            var v6Note = string.IsNullOrWhiteSpace(primaryV6) ? "" : $" + IPv6 ({primaryV6} / {secondaryV6})";
+            log?.Invoke($"[模擬預覽] 將對介面卡「{adapterName}」套用 DNS：{presetName}{v6Note}");
             return true;
         }
 
         var safeAdapter = adapterName.Replace("\"", "");
         if (string.IsNullOrWhiteSpace(primary))
         {
-            var res = await ProcessRunner.RunAsync("netsh.exe", $"interface ipv4 set dns name=\"{safeAdapter}\" source=dhcp");
-            log?.Invoke(res.Success
-                ? $"[完成] 已將「{adapterName}」DNS 恢復為自動取得 (DHCP)。"
-                : $"[失敗] 恢復 DHCP DNS 失敗：{res.StdErr} {res.StdOut}");
-            return res.Success;
+            var resV4 = await ProcessRunner.RunAsync("netsh.exe", $"interface ipv4 set dns name=\"{safeAdapter}\" source=dhcp");
+            var resV6 = await ProcessRunner.RunAsync("netsh.exe", $"interface ipv6 set dns name=\"{safeAdapter}\" source=dhcp");
+
+            if (!resV4.Success)
+            {
+                log?.Invoke($"[失敗] 恢復 IPv4 DHCP DNS 失敗：{resV4.StdErr} {resV4.StdOut}".Trim());
+                return false;
+            }
+
+            await ProcessRunner.RunAsync("ipconfig.exe", "/flushdns");
+            log?.Invoke(resV6.Success
+                ? $"[完成] 已將「{adapterName}」的 IPv4 與 IPv6 DNS 恢復為自動取得 (DHCP)。"
+                : $"[完成] 已將「{adapterName}」的 IPv4 DNS 恢復為自動取得 (DHCP)（IPv6 未啟用或無需重設）。");
+            return true;
         }
 
         var r1 = await ProcessRunner.RunAsync("netsh.exe", $"interface ipv4 set dns name=\"{safeAdapter}\" static {primary} primary");
         if (!r1.Success)
         {
-            log?.Invoke($"[失敗] 設定主要 DNS ({primary}) 失敗：{r1.StdErr} {r1.StdOut}");
+            log?.Invoke($"[失敗] 設定主要 IPv4 DNS ({primary}) 失敗：{r1.StdErr} {r1.StdOut}".Trim());
             return false;
         }
 
         if (!string.IsNullOrWhiteSpace(secondary))
         {
-            await ProcessRunner.RunAsync("netsh.exe", $"interface ipv4 add dns name=\"{safeAdapter}\" {secondary} index=2");
+            var r2 = await ProcessRunner.RunAsync("netsh.exe", $"interface ipv4 add dns name=\"{safeAdapter}\" {secondary} index=2");
+            if (!r2.Success)
+                log?.Invoke($"[警告] 次要 IPv4 DNS ({secondary}) 設定未成功：{r2.StdErr} {r2.StdOut}".Trim());
+        }
+
+        bool v6Applied = false;
+        if (!string.IsNullOrWhiteSpace(primaryV6))
+        {
+            var r1v6 = await ProcessRunner.RunAsync("netsh.exe", $"interface ipv6 set dns name=\"{safeAdapter}\" static {primaryV6} primary");
+            if (r1v6.Success)
+            {
+                v6Applied = true;
+                if (!string.IsNullOrWhiteSpace(secondaryV6))
+                {
+                    var r2v6 = await ProcessRunner.RunAsync("netsh.exe", $"interface ipv6 add dns name=\"{safeAdapter}\" {secondaryV6} index=2");
+                    if (!r2v6.Success)
+                        log?.Invoke($"[警告] 次要 IPv6 DNS ({secondaryV6}) 設定未成功：{r2v6.StdErr} {r2v6.StdOut}".Trim());
+                }
+            }
         }
 
         await ProcessRunner.RunAsync("ipconfig.exe", "/flushdns");
-        log?.Invoke($"[完成] 已為「{adapterName}」套用 {presetName} ({primary} / {secondary}) 並清除 DNS 快取。");
+        var v6Summary = v6Applied ? $" 與 IPv6 ({primaryV6} / {secondaryV6})" : "";
+        log?.Invoke($"[完成] 已為「{adapterName}」套用 {presetName} IPv4 ({primary} / {secondary}){v6Summary} 並清除 DNS 快取。");
         return true;
     }
 
@@ -155,6 +234,9 @@ public sealed class NetworkRepairService
 
             for (int i = 0; i < attempts; i++)
             {
+                if (i > 0)
+                    await Task.Delay(120);
+
                 try
                 {
                     var reply = await ping.SendPingAsync(t.Host, 1500);
@@ -173,7 +255,7 @@ public sealed class NetworkRepairService
             (string grade, string color) = (avgMs, lossPct) switch
             {
                 (null, _) => ("無法連線", "#EF4444"),
-                (_, >= 34) => ("封包遺失", "#EF4444"),
+                (_, > 0) => ("封包遺失", "#EF4444"),
                 ( <= 20, _) => ("極佳", "#10B981"),
                 ( <= 50, _) => ("良好", "#34D399"),
                 ( <= 100, _) => ("普通", "#F59E0B"),
@@ -259,9 +341,19 @@ public sealed class NetworkRepairService
             ? $"切換至最快的 {bestSwitchable.Label} ({bestSwitchable.avgMs} ms)"
             : null;
 
-        string shortSummary = reachable.Count == 0
-            ? "測速異常：所有節點無法連線"
-            : $"網路品質「{overallGrade}」（平均 {avgAll:0} ms，最快：{fastestOverall.Label} {fastestOverall.avgMs} ms）";
+        string shortSummary;
+        if (reachable.Count == 0)
+        {
+            shortSummary = "測速異常：所有節點無法連線";
+        }
+        else if (fastestOverall.Label is not null && fastestOverall.avgMs.HasValue)
+        {
+            shortSummary = $"網路品質「{overallGrade}」（平均 {avgAll:0} ms，最快：{fastestOverall.Label} {fastestOverall.avgMs} ms）";
+        }
+        else
+        {
+            shortSummary = $"網路品質「{overallGrade}」（平均 {avgAll:0} ms，部分節點掉封包嚴重）";
+        }
 
         return new PingDiagnosticReport(
             nodes,
@@ -286,34 +378,53 @@ public sealed class NetworkRepairService
 
         if (planKey == "ultimate")
         {
-            // 先檢查終極效能是否已存在，若無則透過內建 GUID 解鎖
+            // 先檢查終極效能是否已存在（同時比對原始 GUID 與中/英文名稱，避免每次重複建立副本）
             var listRes = await ProcessRunner.RunAsync("powercfg.exe", "/list");
-            if (!listRes.StdOut.Contains(UltimatePerfGuid, StringComparison.OrdinalIgnoreCase))
+            string? existingGuid = null;
+            if (listRes.StdOut.Contains(UltimatePerfGuid, StringComparison.OrdinalIgnoreCase))
             {
-                log?.Invoke("偵測到系統尚未解鎖「終極效能」電源計畫，正在自動建立...");
-                var dupRes = await ProcessRunner.RunAsync("powercfg.exe", $"/duplicatescheme {UltimatePerfGuid}");
-                if (!dupRes.Success)
-                {
-                    log?.Invoke($"[提示] 無法建立終極效能（部分筆電現代待機限制），改嘗試切換至高效能。");
-                    var hp = await ProcessRunner.RunAsync("powercfg.exe", $"/setactive {HighPerfGuid}");
-                    return hp.Success;
-                }
-                // 取得新建立的 GUID
-                var newList = await ProcessRunner.RunAsync("powercfg.exe", "/list");
-                var match = System.Text.RegularExpressions.Regex.Match(
-                    newList.StdOut,
-                    @"([0-9a-fA-F-]{36})\s*\([^\)]*(終極效能|Ultimate Performance)[^\)]*\)");
-                var targetGuid = match.Success ? match.Groups[1].Value : UltimatePerfGuid;
-                var setRes = await ProcessRunner.RunAsync("powercfg.exe", $"/setactive {targetGuid}");
-                log?.Invoke(setRes.Success ? "[完成] 已解鎖並啟用「終極效能」電源計畫。" : $"[失敗] {setRes.StdErr}");
-                return setRes.Success;
+                existingGuid = UltimatePerfGuid;
             }
             else
             {
-                var setRes = await ProcessRunner.RunAsync("powercfg.exe", $"/setactive {UltimatePerfGuid}");
-                log?.Invoke(setRes.Success ? "[完成] 已切換至「終極效能」電源計畫。" : $"[失敗] {setRes.StdErr}");
+                var existingMatch = UltimatePlanLineRegex.Match(listRes.StdOut);
+                if (existingMatch.Success)
+                    existingGuid = existingMatch.Groups[1].Value;
+            }
+
+            if (existingGuid is not null)
+            {
+                var setRes = await ProcessRunner.RunAsync("powercfg.exe", $"/setactive {existingGuid}");
+                log?.Invoke(setRes.Success ? "[完成] 已切換至「終極效能」電源計畫。" : $"[失敗] {setRes.StdErr} {setRes.StdOut}".Trim());
                 return setRes.Success;
             }
+
+            log?.Invoke("偵測到系統尚未解鎖「終極效能」電源計畫，正在自動建立...");
+            var dupRes = await ProcessRunner.RunAsync("powercfg.exe", $"/duplicatescheme {UltimatePerfGuid}");
+            if (!dupRes.Success)
+            {
+                log?.Invoke("[提示] 無法建立終極效能（部分筆電現代待機限制），改嘗試切換至高效能。");
+                var hp = await ProcessRunner.RunAsync("powercfg.exe", $"/setactive {HighPerfGuid}");
+                return hp.Success;
+            }
+
+            // 直接從 duplicatescheme 輸出解析新建立的 GUID，無需依賴語言名稱
+            var dupGuidMatch = GuidRegex.Match(dupRes.StdOut);
+            string targetGuid;
+            if (dupGuidMatch.Success)
+            {
+                targetGuid = dupGuidMatch.Groups[1].Value;
+            }
+            else
+            {
+                var newList = await ProcessRunner.RunAsync("powercfg.exe", "/list");
+                var match = UltimatePlanLineRegex.Match(newList.StdOut);
+                targetGuid = match.Success ? match.Groups[1].Value : UltimatePerfGuid;
+            }
+
+            var activateRes = await ProcessRunner.RunAsync("powercfg.exe", $"/setactive {targetGuid}");
+            log?.Invoke(activateRes.Success ? "[完成] 已解鎖並啟用「終極效能」電源計畫。" : $"[失敗] {activateRes.StdErr} {activateRes.StdOut}".Trim());
+            return activateRes.Success;
         }
 
         var guid = planKey == "high" ? HighPerfGuid : BalancedGuid;
@@ -324,18 +435,17 @@ public sealed class NetworkRepairService
         return res.Success;
     }
 
-    private static readonly System.Text.RegularExpressions.Regex PercentRegex =
-        new(@"(\d{1,3}(?:\.\d+)?)\s*%", System.Text.RegularExpressions.RegexOptions.Compiled);
-
-    private static void ParseAndReportPercent(string line, Action<double, string>? onProgress)
+    private static bool TryParsePercent(string line, out double pct)
     {
-        if (onProgress is null || string.IsNullOrWhiteSpace(line)) return;
+        pct = 0;
+        if (string.IsNullOrWhiteSpace(line)) return false;
         var match = PercentRegex.Match(line);
-        if (match.Success && double.TryParse(match.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var pct))
+        if (match.Success && double.TryParse(match.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed))
         {
-            pct = Math.Clamp(pct, 0, 100);
-            onProgress(pct, line.Trim());
+            pct = Math.Clamp(parsed, 0, 100);
+            return true;
         }
+        return false;
     }
 
     public async Task RunSfcScanAsync(bool dryRun, Action<string>? log = null, Action<double, string>? onProgress = null)
@@ -352,13 +462,24 @@ public sealed class NetworkRepairService
             return;
         }
         log?.Invoke("正在執行 sfc /scannow（此作業可能需要數分鐘，請耐心等候）...");
-        onProgress?.Invoke(2, "正在啟動 Windows 資源保護掃描...");
+        double lastPct = 2;
+        onProgress?.Invoke(lastPct, "正在啟動 Windows 資源保護掃描...");
+        // sfc.exe emits UTF-16LE stdout when redirected
         var res = await ProcessRunner.RunAsync("sfc.exe", "/scannow", line =>
         {
             log?.Invoke(line);
-            ParseAndReportPercent(line, onProgress);
-        });
-        onProgress?.Invoke(100, res.Success ? "SFC 掃描完成" : $"結束 (代碼 {res.ExitCode})");
+            if (TryParsePercent(line, out var pct))
+            {
+                lastPct = pct;
+                onProgress?.Invoke(pct, line.Trim());
+            }
+        }, useUnicode: true);
+
+        if (res.Success)
+            onProgress?.Invoke(100, "SFC 掃描完成");
+        else
+            onProgress?.Invoke(lastPct, $"未完成 (代碼 {res.ExitCode})");
+
         log?.Invoke(res.Success ? "[完成] SFC 系統檔案掃描結束。" : $"[結束] SFC 回傳代碼 {res.ExitCode}。");
     }
 
@@ -376,13 +497,23 @@ public sealed class NetworkRepairService
             return;
         }
         log?.Invoke("正在執行 DISM /Online /Cleanup-Image /RestoreHealth（可能需要數分鐘）...");
-        onProgress?.Invoke(2, "正在連線檢查系統映像...");
+        double lastPct = 2;
+        onProgress?.Invoke(lastPct, "正在連線檢查系統映像...");
         var res = await ProcessRunner.RunAsync("dism.exe", "/Online /Cleanup-Image /RestoreHealth", line =>
         {
             log?.Invoke(line);
-            ParseAndReportPercent(line, onProgress);
+            if (TryParsePercent(line, out var pct))
+            {
+                lastPct = pct;
+                onProgress?.Invoke(pct, line.Trim());
+            }
         });
-        onProgress?.Invoke(100, res.Success ? "DISM 映像修復完成" : $"結束 (代碼 {res.ExitCode})");
+
+        if (res.Success)
+            onProgress?.Invoke(100, "DISM 映像修復完成");
+        else
+            onProgress?.Invoke(lastPct, $"未完成 (代碼 {res.ExitCode})");
+
         log?.Invoke(res.Success ? "[完成] DISM 系統映像修復結束。" : $"[結束] DISM 回傳代碼 {res.ExitCode}。");
     }
 
@@ -394,22 +525,33 @@ public sealed class NetworkRepairService
             return "需要系統管理員權限才能分析 WinSxS 元件存放區。";
         }
         log?.Invoke("正在分析 WinSxS 元件存放區大小與可回收空間...");
-        onProgress?.Invoke(5, "正在掃描 WinSxS 元件存放區...");
+        double lastPct = 5;
+        onProgress?.Invoke(lastPct, "正在掃描 WinSxS 元件存放區...");
         var res = await ProcessRunner.RunAsync("dism.exe", "/Online /Cleanup-Image /AnalyzeComponentStore", line =>
         {
             log?.Invoke(line);
-            ParseAndReportPercent(line, onProgress);
+            if (TryParsePercent(line, out var pct))
+            {
+                lastPct = pct;
+                onProgress?.Invoke(pct, line.Trim());
+            }
         });
-        onProgress?.Invoke(100, "分析完成");
 
         if (!res.Success)
+        {
+            onProgress?.Invoke(lastPct, $"分析失敗 (代碼 {res.ExitCode})");
             return $"分析失敗（回傳代碼 {res.ExitCode}），請點底部「詳細內容」檢視。";
+        }
 
-        // 擷取關鍵資訊（實際大小、可回收封裝數、是否建議清理）
+        onProgress?.Invoke(100, "分析完成");
+
+        // 擷取關鍵資訊（同時相容半形 : 與繁體中文全形 ：）
         var summaryLines = res.StdOut
             .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
             .Select(l => l.Trim())
-            .Where(l => l.Contains(':') && (l.Contains("GB") || l.Contains("MB") || l.Contains("建議") || l.Contains("Recommended") || l.Contains("Reclaimable") || l.Contains("可回收") || l.Contains("元件存放區") || l.Contains("Component Store")))
+            .Where(l => (l.Contains(':') || l.Contains('：')) &&
+                        (l.Contains("GB") || l.Contains("MB") || l.Contains("建議") || l.Contains("Recommended") ||
+                         l.Contains("Reclaimable") || l.Contains("可回收") || l.Contains("元件存放區") || l.Contains("Component Store")))
             .Take(5)
             .ToList();
 
@@ -430,13 +572,23 @@ public sealed class NetworkRepairService
             return true;
         }
         log?.Invoke("正在執行 WinSxS 系統元件深度清理（約需 2～5 分鐘，請勿關閉視窗）...");
-        onProgress?.Invoke(3, "正在啟動 DISM 元件清理引擎...");
+        double lastPct = 3;
+        onProgress?.Invoke(lastPct, "正在啟動 DISM 元件清理引擎...");
         var res = await ProcessRunner.RunAsync("dism.exe", "/Online /Cleanup-Image /StartComponentCleanup", line =>
         {
             log?.Invoke(line);
-            ParseAndReportPercent(line, onProgress);
+            if (TryParsePercent(line, out var pct))
+            {
+                lastPct = pct;
+                onProgress?.Invoke(pct, line.Trim());
+            }
         });
-        onProgress?.Invoke(100, res.Success ? "WinSxS 深度清理完成" : $"結束 (代碼 {res.ExitCode})");
+
+        if (res.Success)
+            onProgress?.Invoke(100, "WinSxS 深度清理完成");
+        else
+            onProgress?.Invoke(lastPct, $"未完成 (代碼 {res.ExitCode})");
+
         log?.Invoke(res.Success ? "[完成] WinSxS 系統元件深度清理完成！" : $"[結束] DISM 元件清理回傳代碼 {res.ExitCode}。");
         return res.Success;
     }
@@ -451,7 +603,7 @@ public sealed class NetworkRepairService
         log?.Invoke("正在重新啟動檔案總管 (explorer.exe)...");
         await ProcessRunner.RunAsync("taskkill.exe", "/f /im explorer.exe");
         await Task.Delay(600);
-        Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = true });
+        using var _ = Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = true });
         log?.Invoke("[完成] 檔案總管已重新啟動，介面與右鍵選單設定已立即生效。");
     }
 }

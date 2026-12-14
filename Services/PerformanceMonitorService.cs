@@ -94,7 +94,7 @@ public sealed class PerformanceMonitorService
 
         // GetSystemTimes 中 kernelTime 已包含 idleTime
         ulong total = kernelDiff + userDiff;
-        if (total == 0) return 0;
+        if (total == 0 || idleDiff >= total) return 0;
 
         double usage = (total - idleDiff) * 100.0 / total;
         return (int)Math.Clamp(Math.Round(usage), 0, 100);

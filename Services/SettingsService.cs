@@ -20,6 +20,8 @@ public static class SettingsService
     private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string StartupValueName = "WinPulseOptimizer";
 
+    private static readonly object SaveLock = new();
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true
@@ -56,15 +58,20 @@ public static class SettingsService
 
     public static void Save(AppSettings settings)
     {
-        try
+        lock (SaveLock)
         {
-            Directory.CreateDirectory(AppPaths.DataRoot);
-            var json = JsonSerializer.Serialize(settings, JsonOptions);
-            File.WriteAllText(SettingsPath, json);
-        }
-        catch
-        {
-            // ignore write failures on read-only media
+            try
+            {
+                Directory.CreateDirectory(AppPaths.DataRoot);
+                var json = JsonSerializer.Serialize(settings, JsonOptions);
+                var tmpPath = SettingsPath + ".tmp";
+                File.WriteAllText(tmpPath, json);
+                File.Move(tmpPath, SettingsPath, overwrite: true);
+            }
+            catch
+            {
+                // ignore write failures on read-only media
+            }
         }
     }
 
@@ -73,8 +80,22 @@ public static class SettingsService
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: false);
-            var val = key?.GetValue(StartupValueName)?.ToString();
-            return !string.IsNullOrWhiteSpace(val);
+            var val = key?.GetValue(StartupValueName)?.ToString()?.Trim();
+            if (string.IsNullOrWhiteSpace(val))
+                return false;
+
+            if (val.StartsWith('"'))
+            {
+                int endQuote = val.IndexOf('"', 1);
+                if (endQuote > 1)
+                {
+                    var exePath = val[1..endQuote];
+                    return File.Exists(exePath);
+                }
+                return false;
+            }
+
+            return true;
         }
         catch
         {

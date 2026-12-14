@@ -41,27 +41,29 @@ public sealed class MemoryOptimizeService
         return GlobalMemoryStatusEx(ref mem) ? mem.ullAvailPhys : 0;
     }
 
-    public Task<(int TrimmedCount, double FreedMb)> OptimizeMemoryAsync(bool dryRun, Action<string>? log = null)
+    public async Task<(int TrimmedCount, double FreedMb)> OptimizeMemoryAsync(bool dryRun, Action<string>? log = null)
     {
-        return Task.Run(() =>
+        if (dryRun)
         {
-            if (dryRun)
-            {
-                log?.Invoke("[模擬預覽] 將對所有可存取的背景與應用程式執行工作集整理 (EmptyWorkingSet)，安全釋放閒置記憶體。");
-                return (0, 0d);
-            }
+            log?.Invoke("[模擬預覽] 將對所有可存取的背景與應用程式執行工作集整理 (EmptyWorkingSet)，安全釋放閒置記憶體。");
+            return (0, 0d);
+        }
 
-            ulong beforeAvail = GetAvailableMemoryBytes();
-            int trimmed = 0;
+        ulong beforeAvail = GetAvailableMemoryBytes();
+        int trimmed = await Task.Run(() =>
+        {
+            int currentPid = Environment.ProcessId;
+            int count = 0;
 
             foreach (var proc in Process.GetProcesses())
             {
                 try
                 {
+                    if (proc.Id == currentPid) continue;
                     if (ProtectedProcesses.Contains(proc.ProcessName)) continue;
                     if (proc.HasExited) continue;
                     if (EmptyWorkingSet(proc.Handle))
-                        trimmed++;
+                        count++;
                 }
                 catch
                 {
@@ -73,30 +75,38 @@ public sealed class MemoryOptimizeService
                 }
             }
 
-            // 給 OS 短暫時間更新記憶體統計
-            Thread.Sleep(250);
-            ulong afterAvail = GetAvailableMemoryBytes();
-            double freedMb = afterAvail > beforeAvail
-                ? Math.Round((afterAvail - beforeAvail) / (1024d * 1024d), 1)
-                : 0d;
+            return count;
+        }).ConfigureAwait(false);
 
-            log?.Invoke($"[完成] 已整理 {trimmed} 個程序工作集，即時釋放約 {freedMb:0.0} MB 可用記憶體。");
-            return (trimmed, freedMb);
-        });
+        // 給 OS 短暫時間更新記憶體統計
+        await Task.Delay(250).ConfigureAwait(false);
+        ulong afterAvail = GetAvailableMemoryBytes();
+        double freedMb = afterAvail > beforeAvail
+            ? Math.Round((afterAvail - beforeAvail) / (1024d * 1024d), 1)
+            : 0d;
+
+        log?.Invoke($"[完成] 已整理 {trimmed} 個程序工作集，即時釋放約 {freedMb:0.0} MB 可用記憶體。");
+        return (trimmed, freedMb);
     }
 
-    public static bool IsProtectedProcess(string baseName) => ProtectedProcesses.Contains(baseName);
+    public static bool IsProtectedProcess(string baseName) =>
+        string.IsNullOrWhiteSpace(baseName) || ProtectedProcesses.Contains(baseName);
 
     public static (bool Success, string Message) KillProcessesByBaseName(string baseName)
     {
+        if (string.IsNullOrWhiteSpace(baseName))
+            return (false, "未指定有效的程序名稱。");
+
         if (ProtectedProcesses.Contains(baseName))
             return (false, $"「{baseName}」為 Windows 核心保護程序，不可強制結束。");
 
+        int currentPid = Environment.ProcessId;
         int killed = 0;
         foreach (var p in Process.GetProcessesByName(baseName))
         {
             try
             {
+                if (p.Id == currentPid) continue;
                 p.Kill(entireProcessTree: false);
                 killed++;
             }

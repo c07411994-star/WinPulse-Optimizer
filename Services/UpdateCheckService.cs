@@ -13,24 +13,34 @@ public sealed record UpdateCheckResult(
 
 public static class UpdateCheckService
 {
-    public const string CurrentVersionText = "2.6.2";
+    public const string CurrentVersionText = "2.7.0";
     private const string LatestReleaseApi = "https://api.github.com/repos/c07411994-star/WinPulse-Optimizer/releases/latest";
     private const string FallbackReleasesPage = "https://github.com/c07411994-star/WinPulse-Optimizer/releases";
 
-    public static async Task<UpdateCheckResult> CheckLatestAsync()
+    private static readonly HttpClient SharedHttpClient = CreateHttpClient();
+
+    private static HttpClient CreateHttpClient()
+    {
+        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"WinPulseOptimizer/{CurrentVersionText}");
+        client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+        return client;
+    }
+
+    public static async Task<UpdateCheckResult> CheckLatestAsync(CancellationToken ct = default)
     {
         try
         {
-            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd($"WinPulseOptimizer/{CurrentVersionText}");
-            client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
-
-            var json = await client.GetStringAsync(LatestReleaseApi);
+            var json = await SharedHttpClient.GetStringAsync(LatestReleaseApi, ct).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
 
             var tag = root.TryGetProperty("tag_name", out var tagProp) ? (tagProp.GetString() ?? "") : "";
-            var url = root.TryGetProperty("html_url", out var urlProp) ? (urlProp.GetString() ?? FallbackReleasesPage) : FallbackReleasesPage;
+            var rawUrl = root.TryGetProperty("html_url", out var urlProp) ? urlProp.GetString() : null;
+            var url = !string.IsNullOrWhiteSpace(rawUrl) &&
+                      rawUrl.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase)
+                ? rawUrl
+                : FallbackReleasesPage;
 
             var latestClean = tag.TrimStart('v', 'V').Trim();
             bool hasUpdate = false;

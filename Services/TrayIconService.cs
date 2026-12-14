@@ -11,8 +11,13 @@ public sealed class TrayIconService : IDisposable
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool DestroyIcon(IntPtr hIcon);
 
+    private static TrayIconService? _activeInstance;
+
     private readonly WinForms.NotifyIcon _notifyIcon;
+    private readonly WinForms.ContextMenuStrip _contextMenu;
+    private readonly Font _boldFont;
     private readonly Icon _customIcon;
+    private int _boostInFlight;
     private bool _disposed;
 
     public TrayIconService(
@@ -23,9 +28,10 @@ public sealed class TrayIconService : IDisposable
     {
         _customIcon = CreateBrandIcon();
 
-        var menu = new WinForms.ContextMenuStrip();
+        _contextMenu = new WinForms.ContextMenuStrip();
         var itemOpen = new WinForms.ToolStripMenuItem("開啟 WinPulse 主視窗");
-        itemOpen.Font = new Font(itemOpen.Font, FontStyle.Bold);
+        _boldFont = new Font(itemOpen.Font, FontStyle.Bold);
+        itemOpen.Font = _boldFont;
         itemOpen.Click += (_, _) => onRestoreMain();
 
         var itemMini = new WinForms.ToolStripMenuItem("切換懸浮效能監控條");
@@ -34,35 +40,61 @@ public sealed class TrayIconService : IDisposable
         var itemBoost = new WinForms.ToolStripMenuItem("立即釋放閒置記憶體");
         itemBoost.Click += async (_, _) =>
         {
-            double freedMb = await onQuickTrimMemory();
-            ShowBalloon("WinPulse 記憶體釋放", freedMb > 0
-                ? $"已安全整理背景工作集，即時釋放約 {freedMb:0.0} MB 記憶體。"
-                : "已完成背景工作集整理。");
+            if (Interlocked.CompareExchange(ref _boostInFlight, 1, 0) != 0)
+                return;
+            try
+            {
+                double freedMb = await onQuickTrimMemory();
+                ShowBalloon("WinPulse 記憶體釋放", freedMb > 0
+                    ? $"已安全整理背景工作集，即時釋放約 {freedMb:0.0} MB 記憶體。"
+                    : "已完成背景工作集整理。");
+            }
+            catch (Exception ex)
+            {
+                ShowBalloon("WinPulse 記憶體釋放失敗", ex.Message);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _boostInFlight, 0);
+            }
         };
 
         var itemExit = new WinForms.ToolStripMenuItem("完全結束 WinPulse");
         itemExit.Click += (_, _) => onExitApp();
 
-        menu.Items.Add(itemOpen);
-        menu.Items.Add(itemMini);
-        menu.Items.Add(itemBoost);
-        menu.Items.Add(new WinForms.ToolStripSeparator());
-        menu.Items.Add(itemExit);
+        _contextMenu.Items.Add(itemOpen);
+        _contextMenu.Items.Add(itemMini);
+        _contextMenu.Items.Add(itemBoost);
+        _contextMenu.Items.Add(new WinForms.ToolStripSeparator());
+        _contextMenu.Items.Add(itemExit);
 
         _notifyIcon = new WinForms.NotifyIcon
         {
             Icon = _customIcon,
             Text = "WinPulse — 系統優化與監控",
             Visible = true,
-            ContextMenuStrip = menu
+            ContextMenuStrip = _contextMenu
         };
 
-        _notifyIcon.DoubleClick += (_, _) => onRestoreMain();
         _notifyIcon.MouseClick += (_, e) =>
         {
             if (e.Button == WinForms.MouseButtons.Left)
                 onRestoreMain();
         };
+
+        _activeInstance = this;
+    }
+
+    internal static void DisposeActiveInstance()
+    {
+        try
+        {
+            Interlocked.Exchange(ref _activeInstance, null)?.Dispose();
+        }
+        catch
+        {
+            // ignore cleanup errors during crash/exit
+        }
     }
 
     public void UpdateHoverText(int cpuPct, int ramPct)
@@ -145,8 +177,12 @@ public sealed class TrayIconService : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        Interlocked.CompareExchange(ref _activeInstance, null, this);
         _notifyIcon.Visible = false;
+        _notifyIcon.ContextMenuStrip = null;
         _notifyIcon.Dispose();
+        _contextMenu.Dispose();
+        _boldFont.Dispose();
         _customIcon.Dispose();
     }
 }

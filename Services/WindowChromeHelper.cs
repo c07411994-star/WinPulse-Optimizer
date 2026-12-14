@@ -6,6 +6,7 @@ namespace WinPulseOptimizer.Services;
 
 public static class WindowChromeHelper
 {
+    private const int DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1 = 19;
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     private const int DWMWA_CAPTION_COLOR = 35;
 
@@ -22,7 +23,10 @@ public static class WindowChromeHelper
                 if (hwnd == IntPtr.Zero) return;
 
                 int useDark = 1;
-                DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref useDark, sizeof(int));
+                if (DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref useDark, sizeof(int)) != 0)
+                {
+                    DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1, ref useDark, sizeof(int));
+                }
 
                 // COLORREF format: 0x00BBGGRR matching #090E1A (R=0x09, G=0x0E, B=0x1A)
                 int captionColor = 0x001A0E09;

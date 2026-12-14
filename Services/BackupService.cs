@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Security;
 using System.Text.Json;
 using Microsoft.Win32;
 using WinPulseOptimizer.Models;
@@ -29,7 +30,8 @@ public sealed class BackupService
             SubKeyPath = subKeyPath,
             ValueName = valueName,
             KeyExisted = false,
-            Existed = false
+            Existed = false,
+            CaptureFailed = false
         };
 
         try
@@ -54,9 +56,17 @@ public sealed class BackupService
                 _ => rawVal.ToString()
             };
         }
+        catch (UnauthorizedAccessException)
+        {
+            entry.CaptureFailed = true;
+        }
+        catch (SecurityException)
+        {
+            entry.CaptureFailed = true;
+        }
         catch
         {
-            // Keep safe defaults
+            entry.CaptureFailed = true;
         }
 
         return entry;
@@ -100,27 +110,36 @@ public sealed class BackupService
         return list.OrderByDescending(s => s.CreatedAt).ToList();
     }
 
-    public Task<(int Restored, int Failed)> RestoreSnapshotAsync(BackupSnapshot snapshot, bool dryRun, Action<string>? log = null)
+    public async Task<(int Restored, int Failed)> RestoreSnapshotAsync(BackupSnapshot snapshot, bool dryRun, Action<string>? log = null)
     {
-        return Task.Run(() =>
+        var (restored, failed) = await Task.Run(() =>
         {
-            int restored = 0;
-            int failed = 0;
+            int localRestored = 0;
+            int localFailed = 0;
 
             // 倒序還原，確保同一個機碼若有多次紀錄會回到最初原始狀態
             for (int i = snapshot.RegistryEntries.Count - 1; i >= 0; i--)
             {
                 var entry = snapshot.RegistryEntries[i];
+
+                // Never delete or overwrite a key whose original state failed to capture
+                if (entry.CaptureFailed)
+                {
+                    log?.Invoke($"[安全略過] {entry.Hive}\\{entry.SubKeyPath}\\{entry.ValueName} 原始備份擷取失敗，為避免誤刪系統機碼已略過還原。");
+                    localFailed++;
+                    continue;
+                }
+
                 if (!Enum.TryParse<RegistryHive>(entry.Hive, out var hive))
                 {
-                    failed++;
+                    localFailed++;
                     continue;
                 }
 
                 if (hive == RegistryHive.LocalMachine && !ProcessRunner.IsAdministrator() && !dryRun)
                 {
                     log?.Invoke($"[略過] 還原 HKLM\\{entry.SubKeyPath} 需要系統管理員權限。");
-                    failed++;
+                    localFailed++;
                     continue;
                 }
 
@@ -128,7 +147,7 @@ public sealed class BackupService
                 {
                     var action = entry.Existed ? $"恢復原值 ({entry.SerializedValue})" : "刪除新增機碼/數值";
                     log?.Invoke($"[模擬預覽] {entry.Hive}\\{entry.SubKeyPath}\\{entry.ValueName} -> {action}");
-                    restored++;
+                    localRestored++;
                     continue;
                 }
 
@@ -140,7 +159,13 @@ public sealed class BackupService
                         using var subKey = baseKey.OpenSubKey(entry.SubKeyPath, writable: true);
                         if (subKey is not null)
                         {
-                            if (string.IsNullOrEmpty(entry.ValueName) && !entry.KeyExisted)
+                            if (!entry.KeyExisted && entry.SubKeyPath.EndsWith(@"\InprocServer32", StringComparison.OrdinalIgnoreCase))
+                            {
+                                subKey.Dispose();
+                                var parentPath = entry.SubKeyPath[..entry.SubKeyPath.LastIndexOf(@"\InprocServer32", StringComparison.OrdinalIgnoreCase)];
+                                baseKey.DeleteSubKeyTree(parentPath, throwOnMissingSubKey: false);
+                            }
+                            else if (string.IsNullOrEmpty(entry.ValueName) && !entry.KeyExisted)
                             {
                                 subKey.Dispose();
                                 baseKey.DeleteSubKeyTree(entry.SubKeyPath, throwOnMissingSubKey: false);
@@ -148,16 +173,21 @@ public sealed class BackupService
                             else
                             {
                                 subKey.DeleteValue(entry.ValueName, throwOnMissingValue: false);
+                                if (!entry.KeyExisted && subKey.ValueCount == 0 && subKey.SubKeyCount == 0)
+                                {
+                                    subKey.Dispose();
+                                    baseKey.DeleteSubKey(entry.SubKeyPath, throwOnMissingSubKey: false);
+                                }
                             }
                         }
-                        restored++;
+                        localRestored++;
                         continue;
                     }
 
                     using var targetKey = baseKey.CreateSubKey(entry.SubKeyPath, writable: true);
                     if (targetKey is null)
                     {
-                        failed++;
+                        localFailed++;
                         continue;
                     }
 
@@ -174,22 +204,54 @@ public sealed class BackupService
                     };
 
                     targetKey.SetValue(entry.ValueName, valueToWrite, kind);
-                    restored++;
+                    localRestored++;
                 }
                 catch (Exception ex)
                 {
                     log?.Invoke($"[失敗] 還原 {entry.SubKeyPath}\\{entry.ValueName} 失敗：{ex.Message}");
-                    failed++;
+                    localFailed++;
                 }
             }
 
-            if (dryRun)
-                log?.Invoke($"[模擬預覽] 快照「{snapshot.Description}」共可還原 {restored} 項設定。");
-            else
-                log?.Invoke($"[完成] 快照「{snapshot.Description}」已還原 {restored} 項設定（略過/失敗 {failed} 項）。");
-
-            return (restored, failed);
+            return (localRestored, localFailed);
         });
+
+        // Restore hibernation state if recorded in snapshot
+        if (snapshot.PreviousHibernateEnabled.HasValue)
+        {
+            bool targetEnabled = snapshot.PreviousHibernateEnabled.Value;
+            if (!ProcessRunner.IsAdministrator() && !dryRun)
+            {
+                log?.Invoke("[略過] 還原系統休眠狀態需要系統管理員權限。");
+                failed++;
+            }
+            else if (dryRun)
+            {
+                log?.Invoke($"[模擬預覽] 將執行 powercfg /h {(targetEnabled ? "on" : "off")} 還原系統休眠狀態。");
+                restored++;
+            }
+            else
+            {
+                var hRes = await ProcessRunner.RunAsync("powercfg.exe", targetEnabled ? "/h on" : "/h off");
+                if (hRes.Success)
+                {
+                    log?.Invoke($"[還原] 已將系統休眠恢復為「{(targetEnabled ? "啟用" : "停用")}」。");
+                    restored++;
+                }
+                else
+                {
+                    log?.Invoke($"[失敗] 還原系統休眠失敗：{hRes.StdErr} {hRes.StdOut}".Trim());
+                    failed++;
+                }
+            }
+        }
+
+        if (dryRun)
+            log?.Invoke($"[模擬預覽] 快照「{snapshot.Description}」共可還原 {restored} 項設定。");
+        else
+            log?.Invoke($"[完成] 快照「{snapshot.Description}」已還原 {restored} 項設定（略過/失敗 {failed} 項）。");
+
+        return (restored, failed);
     }
 
     public async Task<bool> CreateSystemRestorePointAsync(string description, bool dryRun, Action<string>? log = null)
@@ -231,14 +293,14 @@ try {{
     public void OpenBackupFolder()
     {
         Directory.CreateDirectory(BackupDirectory);
-        Process.Start(new ProcessStartInfo("explorer.exe", BackupDirectory) { UseShellExecute = true });
+        using var _ = Process.Start(new ProcessStartInfo("explorer.exe", $"\"{BackupDirectory}\"") { UseShellExecute = true });
     }
 
     public void OpenWindowsSystemRestore()
     {
         try
         {
-            Process.Start(new ProcessStartInfo("rstrui.exe") { UseShellExecute = true });
+            using var _ = Process.Start(new ProcessStartInfo("rstrui.exe") { UseShellExecute = true });
         }
         catch
         {

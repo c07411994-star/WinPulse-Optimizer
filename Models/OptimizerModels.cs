@@ -173,7 +173,7 @@ public sealed class CleanupItem : INotifyPropertyChanged
 public sealed class BloatwareAppItem : INotifyPropertyChanged
 {
     private bool _isSelected;
-    private bool _isInstalled;
+    private bool? _isInstalled;
 
     public required string PackagePattern { get; init; }
     public required string DisplayName { get; init; }
@@ -186,7 +186,7 @@ public sealed class BloatwareAppItem : INotifyPropertyChanged
         set { if (_isSelected != value) { _isSelected = value; OnPropertyChanged(); } }
     }
 
-    public bool IsInstalled
+    public bool? IsInstalled
     {
         get => _isInstalled;
         set
@@ -197,12 +197,24 @@ public sealed class BloatwareAppItem : INotifyPropertyChanged
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(InstalledLabel));
                 OnPropertyChanged(nameof(InstalledColor));
+                OnPropertyChanged(nameof(CanSelect));
             }
         }
     }
 
-    public string InstalledLabel => IsInstalled ? "已安裝" : "未安裝 / 已移除";
-    public string InstalledColor => IsInstalled ? "#F59E0B" : "#10B981";
+    public bool CanSelect => IsInstalled == true;
+    public string InstalledLabel => IsInstalled switch
+    {
+        true => "已安裝",
+        false => "未安裝 / 已移除",
+        null => "尚未掃描"
+    };
+    public string InstalledColor => IsInstalled switch
+    {
+        true => "#F59E0B",
+        false => "#10B981",
+        null => "#94A3B8"
+    };
     public string FullTooltip => $"{Description}\n\n套件名稱：{PackagePattern}\n（移除後隨時可至 Microsoft Store 免費重新安裝）";
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -218,6 +230,8 @@ public sealed class StartupAppItem : INotifyPropertyChanged
     public required string Command { get; init; }
     public required string Scope { get; init; } // HKCU / HKLM
     public required RegistryHive Hive { get; init; }
+    public RegistryView View { get; init; } = RegistryView.Registry64;
+    public bool IsRun32 { get; init; }
 
     public bool IsEnabled
     {
@@ -258,6 +272,7 @@ public sealed class BackupRegistryEntry
     public string ValueName { get; set; } = string.Empty;
     public bool Existed { get; set; }
     public bool KeyExisted { get; set; }
+    public bool CaptureFailed { get; set; }
     public string ValueKind { get; set; } = string.Empty;
     public string? SerializedValue { get; set; }
 }
@@ -268,12 +283,14 @@ public sealed class BackupSnapshot
     public DateTime CreatedAt { get; set; }
     public string Description { get; set; } = string.Empty;
     public string? PreviousPowerPlanGuid { get; set; }
+    public bool? PreviousHibernateEnabled { get; set; }
     public List<BackupRegistryEntry> RegistryEntries { get; set; } = [];
     public string FilePath { get; set; } = string.Empty;
 
     public string CreatedAtFormatted => CreatedAt.ToString("yyyy-MM-dd HH:mm:ss");
     public string SummaryText => $"{RegistryEntries.Count} 筆登錄檔紀錄" +
-        (string.IsNullOrEmpty(PreviousPowerPlanGuid) ? "" : " + 電源計畫紀錄");
+        (string.IsNullOrEmpty(PreviousPowerPlanGuid) ? "" : " + 電源計畫紀錄") +
+        (PreviousHibernateEnabled.HasValue ? " + 休眠設定紀錄" : "");
 }
 
 public sealed class SystemOverviewInfo
@@ -457,6 +474,9 @@ public sealed class InstalledSoftwareItem
     public required string InstallLocation { get; init; }
     public required string UninstallCommand { get; init; }
     public required string ScopeLabel { get; init; }
+    public RegistryHive RegistryHive { get; init; }
+    public RegistryView RegistryView { get; init; }
+    public string RegistrySubKeyName { get; init; } = "";
 
     // 智慧移除建議（2=建議移除, 1=可考慮移除, 0=一般, -1=核心保留）
     public int RemovalPriority { get; init; }
@@ -466,7 +486,7 @@ public sealed class InstalledSoftwareItem
 
     public bool HasAdviceBadge => !string.IsNullOrWhiteSpace(AdviceBadgeLabel);
     public bool IsSuggestedToReview => RemovalPriority >= 1;
-    public bool HasInstallLocation => !string.IsNullOrWhiteSpace(InstallLocation) && System.IO.Directory.Exists(InstallLocation);
+    public bool HasInstallLocation { get; init; }
     public string SizeFormatted => EstimatedSizeKb > 0 ? CleanupItem.FormatBytes(EstimatedSizeKb * 1024L) : "-";
     public string LastUsedFormatted => LastUsedTime.HasValue ? LastUsedTime.Value.ToString("yyyy-MM-dd HH:mm") : "尚無開啟紀錄";
     public string LastUsedShort => LastUsedTime.HasValue ? $"開啟 {LastUsedTime.Value:yyyy-MM-dd}" : "尚無紀錄";

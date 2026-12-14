@@ -1,8 +1,11 @@
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -13,6 +16,52 @@ namespace WinPulseOptimizer;
 
 public partial class MainWindow : Window
 {
+    private const int MaxLogLines = 900;
+    private const int LogTrimThreshold = 1000;
+    private const string FallbackReleasesUrl = "https://github.com/c07411994-star/WinPulse-Optimizer/releases";
+
+    // Pre-allocated frozen brushes (zero runtime Freezable allocation churn)
+    private static readonly SolidColorBrush BrushEmeraldFg = FreezeBrush("#34D399");
+    private static readonly SolidColorBrush BrushEmeraldBg = FreezeBrush("#132A24");
+    private static readonly SolidColorBrush BrushEmeraldBorder = FreezeBrush("#10B981");
+    private static readonly SolidColorBrush BrushAdminEmeraldBg = FreezeBrush("#122721");
+
+    private static readonly SolidColorBrush BrushSkyFg = FreezeBrush("#38BDF8");
+    private static readonly SolidColorBrush BrushSkyBg = FreezeBrush("#13283D");
+    private static readonly SolidColorBrush BrushSkyBorder = FreezeBrush("#0EA5E9");
+
+    private static readonly SolidColorBrush BrushAmberFg = FreezeBrush("#FBBF24");
+    private static readonly SolidColorBrush BrushAmberBg = FreezeBrush("#271F12");
+    private static readonly SolidColorBrush BrushAmberBorder = FreezeBrush("#F59E0B");
+
+    private static readonly SolidColorBrush BrushDangerFg = FreezeBrush("#FCA5A5");
+    private static readonly SolidColorBrush BrushDangerBg = FreezeBrush("#2A1419");
+    private static readonly SolidColorBrush BrushDangerBorder = FreezeBrush("#EF4444");
+
+    private static readonly SolidColorBrush BrushMutedFg = FreezeBrush("#94A3B8");
+    private static readonly SolidColorBrush BrushMutedBg = FreezeBrush("#182234");
+    private static readonly SolidColorBrush BrushMutedBorder = FreezeBrush("#475569");
+
+    private static readonly ConcurrentDictionary<string, SolidColorBrush> DynamicFrozenBrushes =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private static SolidColorBrush FreezeBrush(string hex)
+    {
+        var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+        brush.Freeze();
+        return brush;
+    }
+
+    private static SolidColorBrush GetFrozenBrush(string hex, SolidColorBrush fallback)
+    {
+        if (string.IsNullOrWhiteSpace(hex)) return fallback;
+        return DynamicFrozenBrushes.GetOrAdd(hex.Trim(), key =>
+        {
+            try { return FreezeBrush(key); }
+            catch { return fallback; }
+        });
+    }
+
     private readonly CleanupService _cleanupService = new();
     private readonly TweakCatalog _tweakCatalog = new();
     private readonly DebloatService _debloatService = new();
@@ -27,7 +76,12 @@ public partial class MainWindow : Window
     private readonly DuplicateAndEmptyCleanerService _dupEmptyService = new();
     private readonly AutoMaintenanceService _autoMaintService = new();
     private readonly SoftwareUninstallerService _uninstallerService = new();
+
     private readonly DispatcherTimer _liveMonitorTimer = new();
+    private readonly DispatcherTimer _searchDebounceTimer = new();
+    private readonly CancellationTokenSource _appCts = new();
+    private readonly Queue<string> _logBuffer = new();
+
     private MiniMonitorWindow? _miniMonitor;
     private TrayIconService? _trayService;
     private CancellationTokenSource? _wingetCts;
@@ -35,13 +89,15 @@ public partial class MainWindow : Window
     private bool _isInitializingSettings = true;
     private bool _isCoreInitialized;
     private bool _isExplicitExit;
+    private bool _isCleanedUp;
     private bool _hasShownTrayBalloon;
     private bool _installedAppsLoaded;
     private bool _uninstallSortDescending;
+    private bool _trayTrimRunning;
     private string? _latestReleaseUrl;
     private List<InstalledSoftwareItem> _allInstalledSoftware = [];
     private readonly ObservableCollection<InstalledSoftwareItem> _filteredInstalledSoftware = [];
-    private DateTime _lastAutoRamRelease = DateTime.MinValue;
+    private DateTime _lastAutoRamReleaseUtc = DateTime.MinValue;
     private int _smartRamThreshold = 80;
     private bool _autoRamRunning;
     private int _lastDriveUsagePct;
@@ -50,7 +106,6 @@ public partial class MainWindow : Window
 
     private readonly ObservableCollection<DuplicateFileItem> _duplicateFiles = [];
     private readonly ObservableCollection<EmptyFolderItem> _emptyFolders = [];
-
     private readonly ObservableCollection<CleanupItem> _cleanupItems = [];
     private readonly ObservableCollection<SystemTweak> _privacyTweaks = [];
     private readonly ObservableCollection<SystemTweak> _performanceTweaks = [];
@@ -71,15 +126,50 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         WindowChromeHelper.EnableDarkTitleBar(this);
-        Closing += MainWindow_Closing;
-        Closed += (_, _) =>
+
+        // 動態版本標記同步
+        Title = $"WinPulse v{UpdateCheckService.CurrentVersionText} — Windows 一鍵系統優化工具";
+        TxtVersionBadge.Text = UpdateCheckService.CurrentVersionText;
+        VersionBadge.ToolTip = $"目前版本 v{UpdateCheckService.CurrentVersionText}（點擊檢查 GitHub 最新版本）";
+
+        var sysDrive = (Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\").TrimEnd('\\');
+        TxtSystemDriveTitle.Text = $"系統碟 ({sysDrive})";
+
+        _searchDebounceTimer.Interval = TimeSpan.FromMilliseconds(150);
+        _searchDebounceTimer.Tick += (_, _) =>
         {
-            _liveMonitorTimer.Stop();
-            _miniMonitor?.Close();
-            _trayService?.Dispose();
+            _searchDebounceTimer.Stop();
+            if (_installedAppsLoaded)
+                ApplyInstalledSoftwareFilterAndSort();
         };
 
+        Closing += MainWindow_Closing;
+        Closed += (_, _) => CleanupOnExit();
+
         InitializeCoreOnStartup(startMinimized);
+    }
+
+    private void CleanupOnExit()
+    {
+        if (_isCleanedUp) return;
+        _isCleanedUp = true;
+
+        _liveMonitorTimer.Stop();
+        _searchDebounceTimer.Stop();
+
+        try { _appCts.Cancel(); } catch { /* ignore */ }
+        try { _wingetCts?.Cancel(); } catch { /* ignore */ }
+
+        try { _miniMonitor?.ForceClose(); } catch { /* ignore */ }
+        _miniMonitor = null;
+
+        try { _trayService?.Dispose(); } catch { /* ignore */ }
+        _trayService = null;
+
+        try { _wingetCts?.Dispose(); } catch { /* ignore */ }
+        _wingetCts = null;
+
+        try { _appCts.Dispose(); } catch { /* ignore */ }
     }
 
     private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
@@ -101,17 +191,17 @@ public partial class MainWindow : Window
         if (!_isExplicitExit)
         {
             _isExplicitExit = true;
-            _liveMonitorTimer.Stop();
-            _miniMonitor?.Close();
-            _trayService?.Dispose();
+            CleanupOnExit();
             Application.Current.Shutdown();
         }
     }
 
     public void RestoreFromTray()
     {
-        Dispatcher.Invoke(() =>
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+        Dispatcher.BeginInvoke(() =>
         {
+            if (_isExplicitExit) return;
             if (!IsVisible) Show();
             if (WindowState == WindowState.Minimized)
                 WindowState = WindowState.Normal;
@@ -124,12 +214,11 @@ public partial class MainWindow : Window
 
     private void ExitApplicationCompletely()
     {
-        Dispatcher.Invoke(() =>
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+        Dispatcher.BeginInvoke(() =>
         {
             _isExplicitExit = true;
-            _liveMonitorTimer.Stop();
-            _miniMonitor?.Close();
-            _trayService?.Dispose();
+            CleanupOnExit();
             Application.Current.Shutdown();
         });
     }
@@ -141,58 +230,88 @@ public partial class MainWindow : Window
         if (_isCoreInitialized) return;
         _isCoreInitialized = true;
 
-        UpdateAdminBadge();
-        PortableBadge.Visibility = AppPaths.IsPortableMode ? Visibility.Visible : Visibility.Collapsed;
-        InitDataCollections();
-        PopulateLargeFileDriveScopes();
-        ApplySavedSettingsToUi();
-        InitTrayIcon();
-
-        AppendLog(AppPaths.IsPortableMode
-            ? $"WinPulse v{UpdateCheckService.CurrentVersionText}（攜帶版）已啟動，資料目錄：{AppPaths.DataRoot}"
-            : $"WinPulse v{UpdateCheckService.CurrentVersionText} 已啟動。");
-        if (startMinimized)
-            AppendLog("[靜默啟動] 已依開機設定直接常駐於右下角系統匣。");
-        if (!ProcessRunner.IsAdministrator())
-            AppendLog("[提示] 目前以一般權限執行：瀏覽與掃描不受影響；如需執行全系統優化、WinSxS 清理、磁碟最佳化或 DNS 切換，請點左下角「提權」。");
-
-        await RefreshEverythingAsync();
-        StartLiveMonitorLoop();
-
-        if (_settings.ShowMiniMonitor)
-            ShowOrCreateMiniMonitor();
-
-        if (_settings.AutoCheckUpdates)
-            _ = RunSilentStartupUpdateCheckAsync();
-    }
-
-    private async Task RunSilentStartupUpdateCheckAsync()
-    {
-        await Task.Delay(3500);
-        var result = await UpdateCheckService.CheckLatestAsync();
-        if (result.Success && result.HasUpdate)
+        try
         {
-            Dispatcher.Invoke(() =>
-            {
-                _latestReleaseUrl = result.ReleaseUrl;
-                TxtUpdateBannerMsg.Text = $"發現 WinPulse 新版本 v{result.LatestVersion}（目前 v{result.CurrentVersion}），建議下載新版攜帶包。";
-                UpdateBanner.Visibility = Visibility.Visible;
-                AppendLog($"[自動檢查更新] 發現新版本 v{result.LatestVersion}：{result.ReleaseUrl}");
-            });
+            UpdateAdminBadge();
+            PortableBadge.Visibility = AppPaths.IsPortableMode ? Visibility.Visible : Visibility.Collapsed;
+            InitDataCollections();
+            PopulateLargeFileDriveScopes();
+            ApplySavedSettingsToUi();
+            InitTrayIcon();
+
+            AppendLog(AppPaths.IsPortableMode
+                ? $"WinPulse v{UpdateCheckService.CurrentVersionText}（攜帶版）已啟動，資料目錄：{AppPaths.DataRoot}"
+                : $"WinPulse v{UpdateCheckService.CurrentVersionText} 已啟動。");
+            if (startMinimized)
+                AppendLog("[靜默啟動] 已依開機設定直接常駐於右下角系統匣。");
+            if (!ProcessRunner.IsAdministrator())
+                AppendLog("[提示] 目前以一般權限執行：瀏覽與掃描不受影響；如需執行全系統優化、WinSxS 清理、磁碟最佳化或 DNS 切換，請點左下角「提權」。");
+
+            await RefreshEverythingAsync();
+            StartLiveMonitorLoop();
+
+            if (_settings.ShowMiniMonitor)
+                ShowOrCreateMiniMonitor();
+
+            if (_settings.AutoCheckUpdates)
+                _ = RunSilentStartupUpdateCheckAsync(_appCts.Token);
+        }
+        catch (OperationCanceledException) { /* shutting down */ }
+        catch (Exception ex)
+        {
+            AppendLog($"[啟動初始化異常] {ex.Message}");
+            SetStatusOnly("啟動初始化部分失敗，請點「詳細內容」檢視紀錄");
         }
     }
 
-    private void BtnOpenReleasePage_Click(object sender, RoutedEventArgs e)
+    private async Task RunSilentStartupUpdateCheckAsync(CancellationToken ct)
     {
-        var url = string.IsNullOrWhiteSpace(_latestReleaseUrl)
-            ? "https://github.com/c07411994-star/WinPulse-Optimizer/releases"
-            : _latestReleaseUrl;
-        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+        try
+        {
+            await Task.Delay(3500, ct);
+            var result = await UpdateCheckService.CheckLatestAsync(ct);
+            if (ct.IsCancellationRequested) return;
+
+            if (result.Success && result.HasUpdate)
+            {
+                if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+                _ = Dispatcher.BeginInvoke(() =>
+                {
+                    _latestReleaseUrl = result.ReleaseUrl;
+                    TxtUpdateBannerMsg.Text = $"發現 WinPulse 新版本 v{result.LatestVersion}（目前 v{result.CurrentVersion}），建議下載新版攜帶包。";
+                    UpdateBanner.Visibility = Visibility.Visible;
+                    AppendLog($"[自動檢查更新] 發現新版本 v{result.LatestVersion}：{result.ReleaseUrl}");
+                });
+            }
+        }
+        catch (OperationCanceledException) { /* shutting down */ }
+        catch (Exception ex)
+        {
+            AppendLog($"[自動檢查更新] 略過：{ex.Message}");
+        }
+    }
+
+    private static void OpenSafeHttpsUrl(string? url)
+    {
+        var target = !string.IsNullOrWhiteSpace(url) &&
+                     url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+            ? url
+            : FallbackReleasesUrl;
+        try
+        {
+            using var _ = Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+        }
         catch { /* ignore */ }
     }
 
+    private void BtnOpenReleasePage_Click(object sender, RoutedEventArgs e) =>
+        OpenSafeHttpsUrl(_latestReleaseUrl);
+
     private void BtnDismissUpdateBanner_Click(object sender, RoutedEventArgs e) =>
         UpdateBanner.Visibility = Visibility.Collapsed;
+
+    private void BtnDisableDryRun_Click(object sender, RoutedEventArgs e) =>
+        ChkDryRun.IsChecked = false;
 
     private void ApplySavedSettingsToUi()
     {
@@ -254,11 +373,12 @@ public partial class MainWindow : Window
         if (SettingsService.SetStartWithWindows(enable, out var msg))
         {
             AppendLog($"[開機啟動] {msg}");
-            SetBusy(false, msg, isFinished: false);
+            SetStatusOnly(msg);
         }
         else
         {
             AppendLog($"[開機啟動] {msg}");
+            SetStatusOnly(msg);
             _isInitializingSettings = true;
             ChkStartWithWindows.IsChecked = !enable;
             _isInitializingSettings = false;
@@ -269,20 +389,37 @@ public partial class MainWindow : Window
     {
         if (_isBusy) return;
         SetBusy(true, "正在連線 GitHub 檢查 WinPulse 最新版本...");
-        var result = await UpdateCheckService.CheckLatestAsync();
-        AppendLog($"[版本檢查] {result.Message}");
-        SetBusy(false, result.Success
-            ? (result.HasUpdate ? $"發現新版本 v{result.LatestVersion}！" : $"目前 v{result.CurrentVersion} 已是最新版本")
-            : "無法連線檢查更新");
+        UpdateCheckResult? result = null;
+        string summary = "版本檢查結束";
+        try
+        {
+            result = await UpdateCheckService.CheckLatestAsync(_appCts.Token);
+            AppendLog($"[版本檢查] {result.Message}");
+            summary = result.Success
+                ? (result.HasUpdate ? $"發現新版本 v{result.LatestVersion}！" : $"目前 v{result.CurrentVersion} 已是最新版本")
+                : "無法連線檢查更新";
+        }
+        catch (OperationCanceledException)
+        {
+            summary = "已取消版本檢查";
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[版本檢查失敗] {ex.Message}");
+            summary = "檢查版本時發生錯誤";
+        }
+        finally
+        {
+            SetBusy(false, summary);
+        }
+
+        if (result is null || _isExplicitExit) return;
 
         if (result.Success && result.HasUpdate)
         {
             var go = MessageBox.Show(result.Message, "發現新版本", MessageBoxButton.YesNo, MessageBoxImage.Information);
             if (go == MessageBoxResult.Yes)
-            {
-                try { Process.Start(new ProcessStartInfo(result.ReleaseUrl) { UseShellExecute = true }); }
-                catch { /* ignore */ }
-            }
+                OpenSafeHttpsUrl(result.ReleaseUrl);
         }
         else
         {
@@ -295,12 +432,32 @@ public partial class MainWindow : Window
     {
         _trayService = new TrayIconService(
             onRestoreMain: RestoreFromTray,
-            onToggleMiniMonitor: () => Dispatcher.Invoke(() => BtnToggleMiniMonitor_Click(this, new RoutedEventArgs())),
+            onToggleMiniMonitor: () =>
+            {
+                if (!Dispatcher.HasShutdownStarted)
+                    Dispatcher.BeginInvoke(() => BtnToggleMiniMonitor_Click(this, new RoutedEventArgs()));
+            },
             onQuickTrimMemory: async () =>
             {
-                var (_, freedMb) = await _memoryService.OptimizeMemoryAsync(IsDryRun, AppendLog);
-                await Dispatcher.InvokeAsync(async () => await RefreshRamCardOnlyAsync());
-                return freedMb;
+                if (_trayTrimRunning) return 0;
+                _trayTrimRunning = true;
+                try
+                {
+                    bool dryRun = await Dispatcher.InvokeAsync(() => IsDryRun);
+                    var (_, freedMb) = await _memoryService.OptimizeMemoryAsync(dryRun, AppendLog);
+                    if (!Dispatcher.HasShutdownStarted)
+                        await Dispatcher.InvokeAsync(RefreshRamCardOnlyAsync).Task.Unwrap();
+                    return freedMb;
+                }
+                catch (Exception ex)
+                {
+                    AppendLog($"[系統匣記憶體釋放失敗] {ex.Message}");
+                    return 0;
+                }
+                finally
+                {
+                    _trayTrimRunning = false;
+                }
             },
             onExitApp: ExitApplicationCompletely);
     }
@@ -315,36 +472,46 @@ public partial class MainWindow : Window
 
     private async void LiveMonitorTimer_Tick(object? sender, EventArgs e)
     {
-        var snap = _monitorService.Sample();
-        _lastRamUsagePct = snap.RamUsagePercent;
-
-        TxtLiveCpuPct.Text = $"CPU {snap.CpuUsagePercent}%";
-        TxtRamSummary.Text = $"{snap.RamUsedGb:0.0} / {snap.RamTotalGb:0.0} GB ({snap.RamUsagePercent}%)";
-        BarRam.Value = snap.RamUsagePercent;
-        TxtPerfRamLive.Text = $"RAM {snap.RamUsagePercent}%（可用 {snap.RamAvailGb:0.0} GB）";
-
-        _miniMonitor?.UpdateTelemetry(snap);
-        _trayService?.UpdateHoverText(snap.CpuUsagePercent, snap.RamUsagePercent);
-
-        // 智慧自動釋放記憶體（附 5 分鐘冷卻防卡頓）
-        if (ChkSmartRamAuto.IsChecked == true && !_autoRamRunning && !_isBusy)
+        if (_isExplicitExit) return;
+        try
         {
-            var cooldownPassed = (DateTime.Now - _lastAutoRamRelease) >= TimeSpan.FromMinutes(5);
-            if (snap.RamUsagePercent >= _smartRamThreshold && cooldownPassed)
+            var snap = _monitorService.Sample();
+            _lastRamUsagePct = snap.RamUsagePercent;
+
+            TxtLiveCpuPct.Text = $"CPU {snap.CpuUsagePercent}%";
+            TxtRamSummary.Text = $"{snap.RamUsedGb:0.0} / {snap.RamTotalGb:0.0} GB ({snap.RamUsagePercent}%)";
+            BarRam.Value = snap.RamUsagePercent;
+            TxtPerfRamLive.Text = $"RAM {snap.RamUsagePercent}%（可用 {snap.RamAvailGb:0.0} GB）";
+
+            if (_miniMonitor is { IsVisible: true })
+                _miniMonitor.UpdateTelemetry(snap);
+            _trayService?.UpdateHoverText(snap.CpuUsagePercent, snap.RamUsagePercent);
+
+            // 智慧自動釋放記憶體（使用 UtcNow 避免日光節約/時區調整影響 5 分鐘冷卻）
+            if (ChkSmartRamAuto.IsChecked == true && !_autoRamRunning && !_isBusy)
             {
-                _autoRamRunning = true;
-                _lastAutoRamRelease = DateTime.Now;
-                try
+                var nowUtc = DateTime.UtcNow;
+                var cooldownPassed = (nowUtc - _lastAutoRamReleaseUtc) >= TimeSpan.FromMinutes(5);
+                if (snap.RamUsagePercent >= _smartRamThreshold && cooldownPassed)
                 {
-                    var (_, freedMb) = await _memoryService.OptimizeMemoryAsync(IsDryRun, AppendLog);
-                    TxtAutoRamStatus.Text = $"已自動釋放 +{freedMb:0} MB ({DateTime.Now:HH:mm})";
-                    AppendLog($"[智慧監控] 記憶體達 {snap.RamUsagePercent}%（門檻 {_smartRamThreshold}%），已自動釋放約 {freedMb:0.0} MB。");
-                }
-                finally
-                {
-                    _autoRamRunning = false;
+                    _autoRamRunning = true;
+                    _lastAutoRamReleaseUtc = nowUtc;
+                    try
+                    {
+                        var (_, freedMb) = await _memoryService.OptimizeMemoryAsync(IsDryRun, AppendLog);
+                        TxtAutoRamStatus.Text = $"已自動釋放 +{freedMb:0} MB ({DateTime.Now:HH:mm})";
+                        AppendLog($"[智慧監控] 記憶體達 {snap.RamUsagePercent}%（門檻 {_smartRamThreshold}%），已自動釋放約 {freedMb:0.0} MB。");
+                    }
+                    finally
+                    {
+                        _autoRamRunning = false;
+                    }
                 }
             }
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[即時監控異常] {ex.Message}");
         }
     }
 
@@ -388,19 +555,19 @@ public partial class MainWindow : Window
         int total = Math.Clamp(optScore + diskScore + cleanScore + ramScore, 0, 100);
         TxtHealthScore.Text = total.ToString();
 
-        (string grade, string fgHex, string bgHex, string bdHex) = total switch
+        (string grade, SolidColorBrush fg, SolidColorBrush bg, SolidColorBrush bd) = total switch
         {
-            >= 85 => ("極佳", "#34D399", "#132A24", "#10B981"),
-            >= 70 => ("良好", "#38BDF8", "#13283D", "#0EA5E9"),
-            >= 55 => ("普通", "#FBBF24", "#271F12", "#F59E0B"),
-            _ => ("建議優化", "#FCA5A5", "#2A1419", "#EF4444")
+            >= 85 => ("極佳", BrushEmeraldFg, BrushEmeraldBg, BrushEmeraldBorder),
+            >= 70 => ("良好", BrushSkyFg, BrushSkyBg, BrushSkyBorder),
+            >= 55 => ("普通", BrushAmberFg, BrushAmberBg, BrushAmberBorder),
+            _ => ("建議優化", BrushDangerFg, BrushDangerBg, BrushDangerBorder)
         };
 
         TxtHealthGrade.Text = grade;
-        TxtHealthGrade.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(fgHex));
-        HealthGradePill.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(bgHex));
-        HealthGradePill.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(bdHex));
-        HealthScoreRing.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(bdHex));
+        TxtHealthGrade.Foreground = fg;
+        HealthGradePill.Background = bg;
+        HealthGradePill.BorderBrush = bd;
+        HealthScoreRing.BorderBrush = bd;
 
         var scoreTooltip =
             $"系統健康評分明細（總分 {total} / 100）：\n" +
@@ -409,6 +576,12 @@ public partial class MainWindow : Window
             $"• 暫存檔清潔度：{cleanScore} / 20（可清理 {CleanupItem.FormatBytes(cleanBytes)}）\n" +
             $"• 即時記憶體餘裕：{ramScore} / 15（目前 {_lastRamUsagePct}%）";
         HealthScoreRing.ToolTip = scoreTooltip;
+    }
+
+    private void SetMiniMonitorButtonText(string label)
+    {
+        BtnToggleMiniMonitor.Content = label;
+        BtnToggleMiniMonitorPerf.Content = label;
     }
 
     private void ShowOrCreateMiniMonitor()
@@ -425,7 +598,7 @@ public partial class MainWindow : Window
                 onRestoreMain: RestoreFromTray,
                 onHidden: () =>
                 {
-                    BtnToggleMiniMonitor.Content = "懸浮監控";
+                    SetMiniMonitorButtonText("懸浮監控");
                     _settings.ShowMiniMonitor = false;
                     SettingsService.Save(_settings);
                 },
@@ -441,7 +614,7 @@ public partial class MainWindow : Window
 
         _miniMonitor.UpdateTelemetry(_monitorService.Sample());
         _miniMonitor.Show();
-        BtnToggleMiniMonitor.Content = "隱藏懸浮";
+        SetMiniMonitorButtonText("隱藏懸浮");
         _settings.ShowMiniMonitor = true;
         SettingsService.Save(_settings);
     }
@@ -451,7 +624,7 @@ public partial class MainWindow : Window
         if (_miniMonitor is not null && _miniMonitor.IsVisible)
         {
             _miniMonitor.Hide();
-            BtnToggleMiniMonitor.Content = "懸浮監控";
+            SetMiniMonitorButtonText("懸浮監控");
             _settings.ShowMiniMonitor = false;
             SettingsService.Save(_settings);
         }
@@ -516,10 +689,38 @@ public partial class MainWindow : Window
 
     private void PopulateLargeFileDriveScopes()
     {
-        foreach (var d in DriveInfo.GetDrives().Where(x => x.IsReady && !x.Name.Equals(@"C:\", StringComparison.OrdinalIgnoreCase)))
+        var sysRoot = Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\";
+        // 同步第二項「整個系統碟」為實際系統碟根路徑
+        if (CmbLargeScope.Items.Count >= 2 && CmbLargeScope.Items[1] is ComboBoxItem sysItem)
         {
-            var label = string.IsNullOrWhiteSpace(d.VolumeLabel) ? $"磁碟 ({d.Name})" : $"{d.VolumeLabel} ({d.Name})";
-            CmbLargeScope.Items.Add(new ComboBoxItem { Content = label, Tag = d.Name });
+            sysItem.Content = $"整個系統碟 ({sysRoot})";
+            sysItem.Tag = sysRoot;
+        }
+
+        DriveInfo[] drives;
+        try
+        {
+            drives = DriveInfo.GetDrives();
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[磁碟清單] 無法列舉磁碟機：{ex.Message}");
+            return;
+        }
+
+        foreach (var d in drives)
+        {
+            try
+            {
+                if (!d.IsReady) continue;
+                if (d.Name.Equals(sysRoot, StringComparison.OrdinalIgnoreCase)) continue;
+                string vol = "";
+                try { vol = d.VolumeLabel; } catch { /* BitLocker / access denied */ }
+                var label = string.IsNullOrWhiteSpace(vol) ? $"磁碟 ({d.Name})" : $"{vol} ({d.Name})";
+                CmbLargeScope.Items.Add(new ComboBoxItem { Content = label, Tag = d.Name });
+            }
+            catch (IOException) { /* drive not ready */ }
+            catch (UnauthorizedAccessException) { /* locked volume */ }
         }
     }
 
@@ -529,17 +730,17 @@ public partial class MainWindow : Window
         if (isAdmin)
         {
             TxtAdminStatus.Text = "● 系統管理員模式";
-            TxtAdminStatus.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#34D399"));
-            AdminBadgeBorder.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#122721"));
-            AdminBadgeBorder.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#10B981"));
+            TxtAdminStatus.Foreground = BrushEmeraldFg;
+            AdminBadgeBorder.Background = BrushAdminEmeraldBg;
+            AdminBadgeBorder.BorderBrush = BrushEmeraldBorder;
             BtnElevate.Visibility = Visibility.Collapsed;
         }
         else
         {
             TxtAdminStatus.Text = "● 一般權限";
-            TxtAdminStatus.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FBBF24"));
-            AdminBadgeBorder.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#271F12"));
-            AdminBadgeBorder.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#F59E0B"));
+            TxtAdminStatus.Foreground = BrushAmberFg;
+            AdminBadgeBorder.Background = BrushAmberBg;
+            AdminBadgeBorder.BorderBrush = BrushAmberBorder;
             BtnElevate.Visibility = Visibility.Visible;
         }
     }
@@ -548,6 +749,7 @@ public partial class MainWindow : Window
     {
         if (_isBusy) return;
         SetBusy(true, "正在偵測系統狀態與掃描可清理空間...");
+        string summary = "系統偵測完成";
         try
         {
             var overview = await ProcessRunner.GetSystemOverviewAsync();
@@ -561,7 +763,7 @@ public partial class MainWindow : Window
             BarDisk.Value = overview.SystemDriveUsagePercent;
             _lastDriveUsagePct = overview.SystemDriveUsagePercent;
             _activePowerPlan = overview.ActivePowerPlan;
-            TxtActivePowerPlan.Text = $"目前使用中：{overview.ActivePowerPlan}";
+            TxtActivePowerPlan.Text = $"目前：{overview.ActivePowerPlan}";
             TxtPowerPlanBrief.Text = $"電源計畫：{overview.ActivePowerPlan}";
 
             _tweakCatalog.RefreshStatus(_privacyTweaks);
@@ -574,18 +776,29 @@ public partial class MainWindow : Window
 
             await ReloadDisksInternalAsync();
             await RefreshAutoMaintStatusAsync();
-            await _cleanupService.ScanAsync(_cleanupItems, AppendLog);
+            await _cleanupService.ScanAsync(_cleanupItems.ToList(), AppendLog);
             UpdateCleanupTotalHeader();
             UpdateHealthScore();
 
             var totalClean = CleanupItem.FormatBytes(_cleanupItems.Sum(i => i.SizeBytes));
-            var warningDisk = _diskItems.FirstOrDefault(d => d.HealthStatus.Equals("Warning", StringComparison.OrdinalIgnoreCase) || d.HealthStatus.Equals("Unhealthy", StringComparison.OrdinalIgnoreCase));
+            var warningDisk = _diskItems.FirstOrDefault(d =>
+                d.HealthStatus.Equals("Warning", StringComparison.OrdinalIgnoreCase) ||
+                d.HealthStatus.Equals("Unhealthy", StringComparison.OrdinalIgnoreCase));
             var extra = warningDisk is not null ? $"｜注意：{warningDisk.HeaderTitle} 回報健康警告" : "";
-            SetBusy(false, $"系統偵測完成｜可安全清理約 {totalClean}{extra}", isFinished: false);
+            summary = $"系統偵測完成｜可安全清理約 {totalClean}{extra}";
         }
-        catch
+        catch (OperationCanceledException)
         {
-            SetBusy(false, "系統偵測完成", isFinished: false);
+            summary = "已取消系統偵測";
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[系統偵測部分失敗] {ex.Message}");
+            summary = $"系統偵測部分失敗：{ex.Message}";
+        }
+        finally
+        {
+            SetBusy(false, summary, isFinished: false);
         }
     }
 
@@ -595,6 +808,9 @@ public partial class MainWindow : Window
         _diskItems.Clear();
         foreach (var d in disks)
             _diskItems.Add(d);
+        EmptyDiskOptCard.Visibility = _diskItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (_diskItems.Count == 0)
+            TxtEmptyDiskOpt.Text = "目前未偵測到可最佳化的固定本機磁碟槽（可能受權限或磁碟狀態限制）。";
     }
 
     private void UpdateOptimizationSummary()
@@ -619,6 +835,7 @@ public partial class MainWindow : Window
         _startupApps.Clear();
         foreach (var item in _startupService.LoadStartupItems())
             _startupApps.Add(item);
+        EmptyStartupCard.Visibility = _startupApps.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ReloadAdapters()
@@ -627,6 +844,7 @@ public partial class MainWindow : Window
         CmbAdapters.ItemsSource = adapters;
         if (adapters.Count > 0)
             CmbAdapters.SelectedIndex = 0;
+        TxtNoAdaptersHint.Visibility = adapters.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ReloadSnapshots()
@@ -638,14 +856,29 @@ public partial class MainWindow : Window
         EmptyBackupCard.Visibility = _snapshots.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void SetBusy(bool busy, string status, bool isFinished = true)
+    private void SetStatusOnly(string status)
+    {
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+        void Apply()
+        {
+            if (_isBusy) return; // 不覆蓋正在執行中的長任務狀態
+            TxtStatusMessage.Text = status;
+        }
+        if (Dispatcher.CheckAccess()) Apply();
+        else Dispatcher.BeginInvoke(Apply);
+    }
+
+    private void SetBusy(bool busy, string status, bool isFinished = true, bool indeterminate = true)
     {
         _isBusy = busy;
-        Dispatcher.Invoke(() =>
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+
+        void Apply()
         {
             TxtStatusMessage.Text = status;
-            MainProgressBar.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-            MainProgressBar.IsIndeterminate = busy;
+            // 使用 Hidden 保留 3px 進度條槽位，避免內容區上下跳動
+            MainProgressBar.Visibility = busy ? Visibility.Visible : Visibility.Hidden;
+            MainProgressBar.IsIndeterminate = busy && indeterminate;
             if (!busy) MainProgressBar.Value = 0;
             BtnOneClickOptimize.IsEnabled = !busy;
             BtnRestoreLatest.IsEnabled = !busy;
@@ -653,31 +886,64 @@ public partial class MainWindow : Window
             if (busy)
             {
                 TxtStatusBadge.Text = "⏳ 執行中";
-                TxtStatusBadge.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#38BDF8"));
-                StatusPillBorder.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#13283D"));
-                StatusPillBorder.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#0EA5E9"));
+                TxtStatusBadge.Foreground = BrushSkyFg;
+                StatusPillBorder.Background = BrushSkyBg;
+                StatusPillBorder.BorderBrush = BrushSkyBorder;
             }
             else if (isFinished)
             {
                 TxtStatusBadge.Text = "✔ 已完成";
-                TxtStatusBadge.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#34D399"));
-                StatusPillBorder.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#132A24"));
-                StatusPillBorder.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#10B981"));
+                TxtStatusBadge.Foreground = BrushEmeraldFg;
+                StatusPillBorder.Background = BrushEmeraldBg;
+                StatusPillBorder.BorderBrush = BrushEmeraldBorder;
             }
             else
             {
                 TxtStatusBadge.Text = "● 就緒";
-                TxtStatusBadge.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8"));
-                StatusPillBorder.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#182234"));
-                StatusPillBorder.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#475569"));
+                TxtStatusBadge.Foreground = BrushMutedFg;
+                StatusPillBorder.Background = BrushMutedBg;
+                StatusPillBorder.BorderBrush = BrushMutedBorder;
             }
-        });
+        }
+
+        if (Dispatcher.CheckAccess()) Apply();
+        else Dispatcher.BeginInvoke(Apply);
+    }
+
+    private async Task RunBusyAsync(
+        string startStatus,
+        Func<CancellationToken, Task<string>> work,
+        bool indeterminate = true,
+        bool isFinishedOnDone = true)
+    {
+        if (_isBusy) return;
+        SetBusy(true, startStatus, isFinished: false, indeterminate: indeterminate);
+        string summary = "作業完成";
+        try
+        {
+            summary = await work(_appCts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            summary = "已取消作業";
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[作業錯誤] {ex.Message}");
+            summary = $"作業失敗：{ex.Message}";
+        }
+        finally
+        {
+            SetBusy(false, summary, isFinished: isFinishedOnDone);
+        }
     }
 
     private void ReportProgress(double percent, string status)
     {
-        Dispatcher.Invoke(() =>
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+        Dispatcher.BeginInvoke(() =>
         {
+            if (!_isBusy) return;
             MainProgressBar.Visibility = Visibility.Visible;
             MainProgressBar.IsIndeterminate = false;
             MainProgressBar.Value = Math.Clamp(percent, 0, 100);
@@ -694,14 +960,29 @@ public partial class MainWindow : Window
 
     private void AppendLog(string message)
     {
-        Dispatcher.Invoke(() =>
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+        var stamped = $"[{DateTime.Now:HH:mm:ss}] {message}";
+
+        void Apply()
         {
             _logLineCount++;
-            var line = $"[{DateTime.Now:HH:mm:ss}] {message}{Environment.NewLine}";
-            TxtLogOutput.AppendText(line);
+            _logBuffer.Enqueue(stamped);
+            if (_logBuffer.Count > LogTrimThreshold)
+            {
+                while (_logBuffer.Count > MaxLogLines)
+                    _logBuffer.Dequeue();
+                TxtLogOutput.Text = string.Join(Environment.NewLine, _logBuffer) + Environment.NewLine;
+            }
+            else
+            {
+                TxtLogOutput.AppendText(stamped + Environment.NewLine);
+            }
             TxtLogOutput.ScrollToEnd();
             UpdateDetailsButtonText();
-        });
+        }
+
+        if (Dispatcher.CheckAccess()) Apply();
+        else Dispatcher.BeginInvoke(Apply);
     }
 
     private void BtnToggleDetails_Click(object sender, RoutedEventArgs e)
@@ -724,6 +1005,8 @@ public partial class MainWindow : Window
         PageUpdates.Visibility = tag == "Updates" ? Visibility.Visible : Visibility.Collapsed;
         PageNetwork.Visibility = tag == "Network" ? Visibility.Visible : Visibility.Collapsed;
         PageBackup.Visibility = tag == "Backup" ? Visibility.Visible : Visibility.Collapsed;
+
+        MainContentScrollViewer?.ScrollToTop();
     }
 
     private void CleanSubTab_Checked(object sender, RoutedEventArgs e)
@@ -735,6 +1018,7 @@ public partial class MainWindow : Window
         PanelCleanWinSxS.Visibility = SubCleanWinSxS.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PanelCleanLarge.Visibility = SubCleanLarge.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PanelCleanDupEmpty.Visibility = SubCleanDupEmpty.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        MainContentScrollViewer?.ScrollToTop();
     }
 
     private void BackupSubTab_Checked(object sender, RoutedEventArgs e)
@@ -744,6 +1028,7 @@ public partial class MainWindow : Window
         PanelBackupSnapshots.Visibility = isSnap ? Visibility.Visible : Visibility.Collapsed;
         ActionsBackupSnapshots.Visibility = isSnap ? Visibility.Visible : Visibility.Collapsed;
         PanelBackupAuto.Visibility = SubBackupAuto.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        MainContentScrollViewer?.ScrollToTop();
     }
 
     private void PerfSubTab_Checked(object sender, RoutedEventArgs e)
@@ -756,6 +1041,7 @@ public partial class MainWindow : Window
         PanelPerfStartup.Visibility = isStartup ? Visibility.Visible : Visibility.Collapsed;
         ActionsPerfDisk.Visibility = isDisk ? Visibility.Visible : Visibility.Collapsed;
         ActionsPerfStartup.Visibility = isStartup ? Visibility.Visible : Visibility.Collapsed;
+        MainContentScrollViewer?.ScrollToTop();
     }
 
     private void PrivSubTab_Checked(object sender, RoutedEventArgs e)
@@ -767,6 +1053,7 @@ public partial class MainWindow : Window
         PanelPrivBloat.Visibility = isBloat ? Visibility.Visible : Visibility.Collapsed;
         ActionsPrivTweaks.Visibility = isTweaks ? Visibility.Visible : Visibility.Collapsed;
         ActionsPrivBloat.Visibility = isBloat ? Visibility.Visible : Visibility.Collapsed;
+        MainContentScrollViewer?.ScrollToTop();
     }
 
     private void QuickLargeFilesBtn_Click(object sender, RoutedEventArgs e)
@@ -791,25 +1078,28 @@ public partial class MainWindow : Window
         ActionsSoftUpdates.Visibility = isUpd ? Visibility.Visible : Visibility.Collapsed;
         PanelSoftUninstall.Visibility = !isUpd ? Visibility.Visible : Visibility.Collapsed;
         ActionsSoftUninstall.Visibility = !isUpd ? Visibility.Visible : Visibility.Collapsed;
+        MainContentScrollViewer?.ScrollToTop();
 
         if (!isUpd && !_installedAppsLoaded)
-            await ReloadInstalledSoftwareAsync();
+        {
+            try { await ReloadInstalledSoftwareAsync(); }
+            catch (Exception ex) { AppendLog($"[軟體清單載入失敗] {ex.Message}"); }
+        }
     }
 
     private async Task ReloadInstalledSoftwareAsync()
     {
         if (_isBusy) return;
-        SetBusy(true, "正在載入本機已安裝傳統應用程式清單...");
-        try
+        EmptyUninstallCard.Visibility = Visibility.Visible;
+        TxtEmptyUninstall.Text = "正在掃描並分析本機已安裝傳統應用程式，請稍候...";
+
+        await RunBusyAsync("正在載入本機已安裝傳統應用程式清單...", async _ =>
         {
             _allInstalledSoftware = await _uninstallerService.LoadInstalledProgramsAsync(AppendLog);
             _installedAppsLoaded = true;
             ApplyInstalledSoftwareFilterAndSort();
-        }
-        finally
-        {
-            SetBusy(false, $"已載入 {_allInstalledSoftware.Count} 款已安裝程式", isFinished: false);
-        }
+            return $"已載入 {_allInstalledSoftware.Count} 款已安裝程式";
+        }, isFinishedOnDone: false);
     }
 
     private void UpdateUninstallSortDirButton()
@@ -835,8 +1125,10 @@ public partial class MainWindow : Window
     private void ApplyInstalledSoftwareFilterAndSort()
     {
         if (TxtUninstallSearch is null) return;
-        var keyword = TxtUninstallSearch.Text?.Trim() ?? "";
-        TxtUninstallPlaceholder.Visibility = string.IsNullOrEmpty(keyword) ? Visibility.Visible : Visibility.Collapsed;
+        var rawText = TxtUninstallSearch.Text ?? "";
+        var keyword = rawText.Trim();
+        TxtUninstallPlaceholder.Visibility = string.IsNullOrEmpty(rawText) ? Visibility.Visible : Visibility.Collapsed;
+        BtnClearUninstallSearch.Visibility = string.IsNullOrEmpty(rawText) ? Visibility.Collapsed : Visibility.Visible;
 
         IEnumerable<InstalledSoftwareItem> query = _allInstalledSoftware;
         if (ChkOnlySuggestedRemove.IsChecked == true)
@@ -873,22 +1165,53 @@ public partial class MainWindow : Window
         foreach (var item in result)
             _filteredInstalledSoftware.Add(item);
 
+        if (result.Count == 0)
+        {
+            EmptyUninstallCard.Visibility = Visibility.Visible;
+            TxtEmptyUninstall.Text = _allInstalledSoftware.Count == 0
+                ? "未偵測到任何已安裝的傳統 Win32 應用程式。"
+                : "找不到符合目前搜尋關鍵字或篩選條件的軟體，請嘗試清除搜尋條件。";
+        }
+        else
+        {
+            EmptyUninstallCard.Visibility = Visibility.Collapsed;
+        }
+
         int suggestedTotal = _allInstalledSoftware.Count(i => i.IsSuggestedToReview);
         TxtUninstallCount.Text = (string.IsNullOrEmpty(keyword) && ChkOnlySuggestedRemove.IsChecked != true)
             ? $"共 {result.Count} 款軟體（其中 {suggestedTotal} 款標記為建議檢視／移除）"
             : $"顯示 {result.Count} / {_allInstalledSoftware.Count} 款軟體";
     }
 
-    private async void BtnReloadInstalledApps_Click(object sender, RoutedEventArgs e) =>
-        await ReloadInstalledSoftwareAsync();
+    private async void BtnReloadInstalledApps_Click(object sender, RoutedEventArgs e)
+    {
+        try { await ReloadInstalledSoftwareAsync(); }
+        catch (Exception ex) { AppendLog($"[重新載入軟體失敗] {ex.Message}"); }
+    }
 
-    private void TxtUninstallSearch_TextChanged(object sender, TextChangedEventArgs e) =>
-        ApplyInstalledSoftwareFilterAndSort();
+    private void TxtUninstallSearch_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        var rawText = TxtUninstallSearch.Text ?? "";
+        TxtUninstallPlaceholder.Visibility = string.IsNullOrEmpty(rawText) ? Visibility.Visible : Visibility.Collapsed;
+        BtnClearUninstallSearch.Visibility = string.IsNullOrEmpty(rawText) ? Visibility.Collapsed : Visibility.Visible;
+
+        if (!_installedAppsLoaded) return;
+        _searchDebounceTimer.Stop();
+        _searchDebounceTimer.Start();
+    }
+
+    private void BtnClearUninstallSearch_Click(object sender, RoutedEventArgs e)
+    {
+        _searchDebounceTimer.Stop();
+        TxtUninstallSearch.Text = string.Empty;
+        TxtUninstallSearch.Focus();
+        if (_installedAppsLoaded)
+            ApplyInstalledSoftwareFilterAndSort();
+    }
 
     private void CmbUninstallSort_Changed(object sender, SelectionChangedEventArgs e)
     {
         var tag = (CmbUninstallSort.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "name";
-        // 切換類別時套用最直覺的預設方向（名稱預設 A→Z，其餘預設降冪）
         _uninstallSortDescending = tag != "name";
         UpdateUninstallSortDirButton();
         if (_installedAppsLoaded)
@@ -924,49 +1247,60 @@ public partial class MainWindow : Window
             "確認解除安裝",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
-        if (confirm != MessageBoxResult.Yes) return;
+        if (confirm != MessageBoxResult.Yes || _isBusy) return;
 
-        SetBusy(true, $"正在解除安裝「{item.DisplayName}」...");
-        string summary = $"「{item.DisplayName}」解除安裝作業結束";
         List<string> leftovers = [];
-        try
+        await RunBusyAsync($"正在解除安裝「{item.DisplayName}」...", async _ =>
         {
             var (launched, foundLeftovers) = await _uninstallerService.UninstallAsync(item, IsDryRun, AppendLog);
             leftovers = foundLeftovers;
-            summary = launched
+            return launched
                 ? (IsDryRun ? $"模擬預覽：將啟動「{item.DisplayName}」解除安裝程式" : $"「{item.DisplayName}」解除安裝程式已結束")
                 : $"無法啟動「{item.DisplayName}」解除安裝程式";
-        }
-        finally
-        {
-            SetBusy(false, summary);
-        }
+        });
 
-        if (!IsDryRun)
+        if (!IsDryRun && !_isExplicitExit)
         {
-            await ReloadInstalledSoftwareAsync();
-
-            if (leftovers.Count > 0)
+            try
             {
-                var choice = MessageBox.Show(
-                    $"偵測到「{item.DisplayName}」的原始安裝資料夾仍有殘留檔案：\n\n{string.Join("\n", leftovers)}\n\n是否要將該殘留資料夾安全移至 Windows 資源回收筒？\n（選「否」則不更動，您可自行檢視）",
-                    "偵測到解除安裝殘留目錄",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Information);
+                await ReloadInstalledSoftwareAsync();
 
-                if (choice == MessageBoxResult.Yes)
+                if (leftovers.Count > 0)
                 {
-                    int moved = 0;
-                    foreach (var dir in leftovers)
+                    var choice = MessageBox.Show(
+                        $"偵測到「{item.DisplayName}」的原始安裝資料夾仍有殘留檔案：\n\n{string.Join("\n", leftovers)}\n\n是否要將該殘留資料夾安全移至 Windows 資源回收筒？\n（選「否」則不更動，您可自行檢視）",
+                        "偵測到解除安裝殘留目錄",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Information);
+
+                    if (choice == MessageBoxResult.Yes && !_isBusy)
                     {
-                        if (DuplicateAndEmptyCleanerService.MoveToRecycleBin(dir))
+                        await RunBusyAsync("正在將殘留目錄安全移至資源回收筒...", async _ =>
                         {
-                            moved++;
-                            AppendLog($"[殘留清理] 已將殘留目錄移至資源回收筒：{dir}");
-                        }
+                            int moved = 0;
+                            await Task.Run(() =>
+                            {
+                                foreach (var dir in leftovers)
+                                {
+                                    if (DuplicateAndEmptyCleanerService.MoveToRecycleBin(dir))
+                                    {
+                                        moved++;
+                                        AppendLog($"[殘留清理] 已將殘留目錄移至資源回收筒：{dir}");
+                                    }
+                                    else
+                                    {
+                                        AppendLog($"[殘留清理略過] 無法安全移至資源回收筒（已保留原目錄）：{dir}");
+                                    }
+                                }
+                            });
+                            return $"已將 {moved} / {leftovers.Count} 個殘留資料夾移至資源回收筒";
+                        });
                     }
-                    SetBusy(false, $"已將 {moved} 個殘留資料夾移至資源回收筒");
                 }
+            }
+            catch (Exception ex)
+            {
+                AppendLog($"[解除安裝後續處理異常] {ex.Message}");
             }
         }
     }
@@ -975,15 +1309,15 @@ public partial class MainWindow : Window
     private void CardOs_Click(object sender, MouseButtonEventArgs e)
     {
         _activePowerPlan = ProcessRunner.GetActivePowerPlanName();
-        TxtActivePowerPlan.Text = $"目前使用中：{_activePowerPlan}";
+        TxtActivePowerPlan.Text = $"目前：{_activePowerPlan}";
         TxtPowerPlanBrief.Text = $"電源計畫：{_activePowerPlan}";
         DetailWindow.ShowOsDetail(this, _activePowerPlan);
     }
 
-    private void CardRam_Click(object sender, MouseButtonEventArgs e)
+    private async void CardRam_Click(object sender, MouseButtonEventArgs e)
     {
         DetailWindow.ShowRamDetail(this, IsDryRun, AppendLog);
-        _ = RefreshRamCardOnlyAsync();
+        try { await RefreshRamCardOnlyAsync(); } catch { /* ignore */ }
     }
 
     private void CardDisk_Click(object sender, MouseButtonEventArgs e)
@@ -1039,12 +1373,44 @@ public partial class MainWindow : Window
 
     private void BtnClearLog_Click(object sender, RoutedEventArgs e)
     {
+        _logBuffer.Clear();
         TxtLogOutput.Clear();
         _logLineCount = 0;
         UpdateDetailsButtonText();
     }
 
-    private async void BtnRefreshAll_Click(object sender, RoutedEventArgs e) => await RefreshEverythingAsync();
+    private async void BtnRefreshAll_Click(object sender, RoutedEventArgs e)
+    {
+        try { await RefreshEverythingAsync(); }
+        catch (Exception ex) { AppendLog($"[重新整理失敗] {ex.Message}"); }
+    }
+
+    private async Task HandlePostTweakRestartNoticeAsync(bool needsRestart, bool needsExplorerRestart)
+    {
+        if (IsDryRun || _isExplicitExit) return;
+
+        if (needsRestart)
+        {
+            AppendLog("[提醒] 部分套用／還原的進階設定需要重新開機後才會完整生效。");
+        }
+        else if (needsExplorerRestart)
+        {
+            var choice = MessageBox.Show(
+                "部分外觀／右鍵選單或工作列設定需要重新啟動檔案總管（explorer.exe）才會立即生效。\n\n是否現在立即重新啟動檔案總管？",
+                "建議重啟檔案總管",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Information);
+
+            if (choice == MessageBoxResult.Yes && !_isBusy)
+            {
+                await RunBusyAsync("正在重新啟動檔案總管...", async _ =>
+                {
+                    await _networkService.RestartExplorerAsync(false, AppendLog);
+                    return "檔案總管已重新啟動，介面設定已立即生效";
+                });
+            }
+        }
+    }
 
     // ==================== 一鍵安全優化 ====================
     private async void BtnOneClickOptimize_Click(object sender, RoutedEventArgs e)
@@ -1063,11 +1429,12 @@ public partial class MainWindow : Window
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
 
-        if (confirm != MessageBoxResult.Yes) return;
+        if (confirm != MessageBoxResult.Yes || _isBusy) return;
 
-        SetBusy(true, $"{modeText}正在執行一鍵安全優化...");
-        string finalSummary = $"{modeText}一鍵安全優化已結束";
-        try
+        bool needsRestart = false;
+        bool needsExplorer = false;
+
+        await RunBusyAsync($"{modeText}正在執行一鍵安全優化...", async _ =>
         {
             AppendLog($"========== 開始執行{modeText}一鍵安全優化 ==========");
             ReportProgress(15, $"{modeText}步驟 1/4：建立系統還原點");
@@ -1085,6 +1452,8 @@ public partial class MainWindow : Window
                 "一鍵安全優化自動快照",
                 IsDryRun,
                 AppendLog);
+            needsRestart = _tweakCatalog.LastApplyNeedsRestart;
+            needsExplorer = _tweakCatalog.LastApplyNeedsExplorerRestart;
 
             ReportProgress(90, $"{modeText}步驟 4/4：整理閒置記憶體與清除 DNS");
             var (_, freedRamMb) = await _memoryService.OptimizeMemoryAsync(IsDryRun, AppendLog);
@@ -1096,22 +1465,26 @@ public partial class MainWindow : Window
             await RefreshRamCardOnlyAsync();
             ReportProgress(100, $"{modeText}一鍵優化完成");
 
-            finalSummary = $"{modeText}一鍵優化完成：清理 {CleanupItem.FormatBytes(freedBytes)}、套用 {applied} 項優化、釋放 {freedRamMb:0} MB 記憶體";
+            var restartNote = !IsDryRun && needsRestart
+                ? "\n• 生效提醒：部分進階設定需重新開機後完全生效"
+                : (!IsDryRun && needsExplorer ? "\n• 生效提醒：部分介面設定重啟檔案總管後即可立即生效" : "");
+
+            var finalSummary = $"{modeText}一鍵優化完成：清理 {CleanupItem.FormatBytes(freedBytes)}、套用 {applied} 項優化、釋放 {freedRamMb:0} MB 記憶體";
             AppendLog($"========== {finalSummary} ==========");
             MessageBox.Show(
                 $"{modeText}一鍵安全優化已完成！\n\n" +
                 $"• 清理空間：{CleanupItem.FormatBytes(freedBytes)}（{deletedFiles:N0} 個檔案）\n" +
                 $"• 套用安全優化：{applied} 項（略過 {skipped} 項）\n" +
                 $"• 釋放閒置記憶體：約 {freedRamMb:0.0} MB\n" +
-                $"• 備份狀態：{(IsDryRun ? "模擬模式未寫入" : "已自動建立登錄檔還原快照")}",
+                $"• 備份狀態：{(IsDryRun ? "模擬模式未寫入" : "已自動建立登錄檔還原快照")}{restartNote}",
                 "優化完成",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
-        }
-        finally
-        {
-            SetBusy(false, finalSummary);
-        }
+            return finalSummary;
+        }, indeterminate: false);
+
+        try { await HandlePostTweakRestartNoticeAsync(needsRestart, needsExplorer); }
+        catch (Exception ex) { AppendLog($"[後續提醒異常] {ex.Message}"); }
     }
 
     private async void BtnRestoreLatest_Click(object sender, RoutedEventArgs e)
@@ -1124,25 +1497,19 @@ public partial class MainWindow : Window
             MessageBox.Show("目前沒有可還原的備份快照紀錄。", "無備份快照", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
-        await RestoreSnapshotWithConfirmAsync(latest);
+        try { await RestoreSnapshotWithConfirmAsync(latest); }
+        catch (Exception ex) { AppendLog($"[還原快照失敗] {ex.Message}"); }
     }
 
     // ==================== 空間清理、WinSxS 與大檔案分析 ====================
     private async void BtnScanCleanup_Click(object sender, RoutedEventArgs e)
     {
-        if (_isBusy) return;
-        SetBusy(true, "正在掃描磁碟暫存與快取空間...");
-        string summary = "空間掃描完成";
-        try
+        await RunBusyAsync("正在掃描磁碟暫存與快取空間...", async _ =>
         {
-            await _cleanupService.ScanAsync(_cleanupItems, AppendLog);
+            await _cleanupService.ScanAsync(_cleanupItems.ToList(), AppendLog);
             UpdateCleanupTotalHeader();
-            summary = $"空間掃描完成：共可安全釋放約 {CleanupItem.FormatBytes(_cleanupItems.Sum(i => i.SizeBytes))}";
-        }
-        finally
-        {
-            SetBusy(false, summary);
-        }
+            return $"空間掃描完成：共可安全釋放約 {CleanupItem.FormatBytes(_cleanupItems.Sum(i => i.SizeBytes))}";
+        });
     }
 
     private async void BtnRunCleanup_Click(object sender, RoutedEventArgs e)
@@ -1155,24 +1522,20 @@ public partial class MainWindow : Window
             return;
         }
 
-        SetBusy(true, "正在清理勾選的暫存與快取檔案...");
-        string summary = "清理完成";
-        try
+        await RunBusyAsync("正在清理勾選的暫存與快取檔案...", async _ =>
         {
             var (freed, count) = await _cleanupService.CleanAsync(selected, IsDryRun, AppendLog);
             UpdateCleanupTotalHeader();
-            summary = $"清理完成：{(IsDryRun ? "模擬預計" : "已")}釋放 {CleanupItem.FormatBytes(freed)}（{count:N0} 個檔案）";
+            var summary = $"清理完成：{(IsDryRun ? "模擬預計" : "已")}釋放 {CleanupItem.FormatBytes(freed)}（{count:N0} 個檔案）";
             AppendLog(summary);
-        }
-        finally
-        {
-            SetBusy(false, summary);
-        }
+            return summary;
+        });
     }
 
     private void UpdateWinSxSProgressUi(double pct, string stage, string statusLine, bool isDone = false)
     {
-        Dispatcher.Invoke(() =>
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+        Dispatcher.BeginInvoke(() =>
         {
             WinSxSProgressCard.Visibility = Visibility.Visible;
             TxtWinSxSStage.Text = stage;
@@ -1182,19 +1545,19 @@ public partial class MainWindow : Window
 
             if (isDone)
             {
-                WinSxSStagePill.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#132A24"));
-                WinSxSStagePill.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#10B981"));
-                TxtWinSxSStage.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#34D399"));
-                TxtWinSxSPercent.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#34D399"));
-                BarWinSxS.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#10B981"));
+                WinSxSStagePill.Background = BrushEmeraldBg;
+                WinSxSStagePill.BorderBrush = BrushEmeraldBorder;
+                TxtWinSxSStage.Foreground = BrushEmeraldFg;
+                TxtWinSxSPercent.Foreground = BrushEmeraldFg;
+                BarWinSxS.Foreground = BrushEmeraldBorder;
             }
             else
             {
-                WinSxSStagePill.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#13283D"));
-                WinSxSStagePill.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#0EA5E9"));
-                TxtWinSxSStage.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#38BDF8"));
-                TxtWinSxSPercent.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#38BDF8"));
-                BarWinSxS.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#0EA5E9"));
+                WinSxSStagePill.Background = BrushSkyBg;
+                WinSxSStagePill.BorderBrush = BrushSkyBorder;
+                TxtWinSxSStage.Foreground = BrushSkyFg;
+                TxtWinSxSPercent.Foreground = BrushSkyFg;
+                BarWinSxS.Foreground = BrushSkyBorder;
             }
         });
     }
@@ -1202,7 +1565,6 @@ public partial class MainWindow : Window
     private async void BtnAnalyzeWinSxS_Click(object sender, RoutedEventArgs e)
     {
         if (_isBusy) return;
-        SetBusy(true, "正在分析 WinSxS 元件存放區...");
         BtnAnalyzeWinSxS.IsEnabled = false;
         BtnRunWinSxS.IsEnabled = false;
 
@@ -1213,16 +1575,18 @@ public partial class MainWindow : Window
         UpdateWinSxSProgressUi(5, "分析中", "正在掃描 Windows 元件存放區，請稍候...");
         timer.Start();
 
-        string summary = "WinSxS 分析完成";
         try
         {
-            var report = await _networkService.AnalyzeWinSxSAsync(AppendLog, (pct, msg) =>
+            await RunBusyAsync("正在分析 WinSxS 元件存放區...", async _ =>
             {
-                UpdateWinSxSProgressUi(pct, "分析中", msg);
-                ReportProgress(pct, "WinSxS 元件空間分析中");
+                var report = await _networkService.AnalyzeWinSxSAsync(AppendLog, (pct, msg) =>
+                {
+                    UpdateWinSxSProgressUi(pct, "分析中", msg);
+                    ReportProgress(pct, "WinSxS 元件空間分析中");
+                });
+                UpdateWinSxSProgressUi(100, "✔ 分析完成", report, isDone: true);
+                return "WinSxS 元件存放區分析已完成";
             });
-            UpdateWinSxSProgressUi(100, "✔ 分析完成", report, isDone: true);
-            summary = "WinSxS 元件存放區分析已完成";
         }
         finally
         {
@@ -1230,14 +1594,12 @@ public partial class MainWindow : Window
             sw.Stop();
             BtnAnalyzeWinSxS.IsEnabled = true;
             BtnRunWinSxS.IsEnabled = true;
-            SetBusy(false, summary);
         }
     }
 
     private async void BtnRunWinSxSCleanup_Click(object sender, RoutedEventArgs e)
     {
         if (_isBusy) return;
-        SetBusy(true, "正在執行 WinSxS 系統元件深度清理...");
         BtnAnalyzeWinSxS.IsEnabled = false;
         BtnRunWinSxS.IsEnabled = false;
 
@@ -1248,27 +1610,31 @@ public partial class MainWindow : Window
         UpdateWinSxSProgressUi(3, IsDryRun ? "模擬預覽" : "深度清理中", "正在啟動 DISM 元件存放區清理作業（期間請勿關閉程式）...");
         timer.Start();
 
-        string summary = "WinSxS 深度清理結束";
         try
         {
-            var ok = await _networkService.RunWinSxSCleanupAsync(IsDryRun, AppendLog, (pct, msg) =>
+            await RunBusyAsync("正在執行 WinSxS 系統元件深度清理...", async _ =>
             {
-                UpdateWinSxSProgressUi(pct, IsDryRun ? "模擬預覽" : "深度清理中", msg);
-                ReportProgress(pct, "WinSxS 深度清理進行中");
-            });
+                var ok = await _networkService.RunWinSxSCleanupAsync(IsDryRun, AppendLog, (pct, msg) =>
+                {
+                    UpdateWinSxSProgressUi(pct, IsDryRun ? "模擬預覽" : "深度清理中", msg);
+                    ReportProgress(pct, "WinSxS 深度清理進行中");
+                });
 
-            if (ok)
-            {
-                summary = IsDryRun
-                    ? "模擬預覽完成：將執行 DISM WinSxS 舊版元件深度清理"
-                    : $"WinSxS 系統元件深度清理已完成（耗時 {sw.Elapsed:mm\\:ss}）";
-                UpdateWinSxSProgressUi(100, "✔ 清理完成", summary, isDone: true);
-            }
-            else
-            {
-                summary = "WinSxS 清理未完成（請確認已使用系統管理員權限）";
-                UpdateWinSxSProgressUi(0, "未完成", summary, isDone: false);
-            }
+                if (ok)
+                {
+                    var doneMsg = IsDryRun
+                        ? "模擬預覽完成：將執行 DISM WinSxS 舊版元件深度清理"
+                        : $"WinSxS 系統元件深度清理已完成（耗時 {sw.Elapsed:mm\\:ss}）";
+                    UpdateWinSxSProgressUi(100, "✔ 清理完成", doneMsg, isDone: true);
+                    return doneMsg;
+                }
+                else
+                {
+                    var failMsg = "WinSxS 清理未完成（請確認已使用系統管理員權限）";
+                    UpdateWinSxSProgressUi(0, "未完成", failMsg, isDone: false);
+                    return failMsg;
+                }
+            });
         }
         finally
         {
@@ -1276,7 +1642,6 @@ public partial class MainWindow : Window
             sw.Stop();
             BtnAnalyzeWinSxS.IsEnabled = true;
             BtnRunWinSxS.IsEnabled = true;
-            SetBusy(false, summary);
         }
     }
 
@@ -1287,23 +1652,20 @@ public partial class MainWindow : Window
         var minMbStr = (CmbLargeMinSize.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "100";
         long minBytes = long.TryParse(minMbStr, out var mb) ? mb * 1024L * 1024L : 100L * 1024L * 1024L;
 
-        SetBusy(true, "正在掃描大檔案空間佔用排行...");
-        string summary = "大檔案掃描完成";
-        try
+        await RunBusyAsync("正在掃描大檔案空間佔用排行...", async _ =>
         {
             var files = await _largeFileService.ScanLargeFilesAsync(scope, minBytes, 25, AppendLog);
             _largeFiles.Clear();
             foreach (var f in files) _largeFiles.Add(f);
             EmptyLargeFilesCard.Visibility = _largeFiles.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (_largeFiles.Count == 0)
+                TxtEmptyLargeFiles.Text = $"掃描完成：在選定範圍內未發現超過 {minMbStr} MB 的本機大檔案（已自動略過 OneDrive 雲端預留檔）。";
+
             var totalTop = CleanupItem.FormatBytes(_largeFiles.Sum(f => f.SizeBytes));
-            summary = _largeFiles.Count > 0
+            return _largeFiles.Count > 0
                 ? $"大檔案掃描完成：列出前 {_largeFiles.Count} 大檔案（合計 {totalTop}）"
                 : $"掃描完成：在此範圍未發現超過 {minMbStr} MB 的檔案";
-        }
-        finally
-        {
-            SetBusy(false, summary);
-        }
+        });
     }
 
     private void BtnRevealLargeFile_Click(object sender, RoutedEventArgs e)
@@ -1338,57 +1700,45 @@ public partial class MainWindow : Window
         var minMbStr = (CmbDupMinSize.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "10";
         long minBytes = long.TryParse(minMbStr, out var mb) ? mb * 1024L * 1024L : 10L * 1024L * 1024L;
 
-        SetBusy(true, "正在以 SHA-256 三階段精準掃描重複大檔案...");
-        string summary = "重複檔案掃描完成";
-        try
+        await RunBusyAsync("正在以 SHA-256 三階段精準掃描重複大檔案...", async _ =>
         {
             var found = await _dupEmptyService.ScanDuplicatesAsync(_dupScanScope, minBytes, AppendLog, ReportProgress);
             _duplicateFiles.Clear();
             foreach (var f in found) _duplicateFiles.Add(f);
 
             DupResultsSection.Visibility = _duplicateFiles.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            UpdateDupEmptyHintVisibility();
+            UpdateDupEmptyHintVisibility($"掃描完成：未發現超過 {minMbStr} MB 的重複大檔案（已自動排除硬連結與雲端預留檔）。");
             var totalBytes = _duplicateFiles.Sum(f => f.SizeBytes);
             TxtDupSummaryHeader.Text = $"重複大檔案：共 {_duplicateFiles.Count} 個多餘副本（可釋放 {CleanupItem.FormatBytes(totalBytes)}）";
-            summary = _duplicateFiles.Count > 0
+            return _duplicateFiles.Count > 0
                 ? $"重複檔案掃描完成：發現 {_duplicateFiles.Count} 個副本（可省 {CleanupItem.FormatBytes(totalBytes)}）"
                 : $"掃描完成：未發現超過 {minMbStr} MB 的重複大檔案";
-        }
-        finally
-        {
-            SetBusy(false, summary);
-        }
+        });
     }
 
     private async void BtnScanEmptyFolders_Click(object sender, RoutedEventArgs e)
     {
-        if (_isBusy) return;
-        SetBusy(true, "正在安全掃描空資料夾...");
-        string summary = "空資料夾掃描完成";
-        try
+        await RunBusyAsync("正在安全掃描空資料夾...", async _ =>
         {
             var found = await _dupEmptyService.ScanEmptyFoldersAsync(_dupScanScope, AppendLog);
             _emptyFolders.Clear();
             foreach (var f in found) _emptyFolders.Add(f);
 
             EmptyFoldersSection.Visibility = _emptyFolders.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            UpdateDupEmptyHintVisibility();
+            UpdateDupEmptyHintVisibility("掃描完成：目前選定目錄中沒有多餘的空資料夾。");
             TxtEmptyFolderHeader.Text = $"空資料夾：共 {_emptyFolders.Count} 個可安全移除項目";
-            summary = _emptyFolders.Count > 0
+            return _emptyFolders.Count > 0
                 ? $"空資料夾掃描完成：找到 {_emptyFolders.Count} 個空資料夾"
                 : "掃描完成：目前目錄中沒有多餘的空資料夾";
-        }
-        finally
-        {
-            SetBusy(false, summary);
-        }
+        });
     }
 
-    private void UpdateDupEmptyHintVisibility()
+    private void UpdateDupEmptyHintVisibility(string? emptyMessage = null)
     {
-        EmptyDupHintCard.Visibility = (_duplicateFiles.Count == 0 && _emptyFolders.Count == 0)
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        bool bothEmpty = _duplicateFiles.Count == 0 && _emptyFolders.Count == 0;
+        EmptyDupHintCard.Visibility = bothEmpty ? Visibility.Visible : Visibility.Collapsed;
+        if (bothEmpty && !string.IsNullOrWhiteSpace(emptyMessage))
+            TxtEmptyDupHint.Text = emptyMessage;
     }
 
     private async void BtnCleanDuplicates_Click(object sender, RoutedEventArgs e)
@@ -1402,29 +1752,29 @@ public partial class MainWindow : Window
         }
 
         var confirm = MessageBox.Show(
-            $"確定要將已勾選的 {selected.Count} 個重複副本（合計 {CleanupItem.FormatBytes(selected.Sum(x => x.SizeBytes))}）移至 Windows 資源回收筒嗎？\n（原始保留檔案完全不會被刪除）",
+            $"確定要將已勾選的 {selected.Count} 個重複副本（合計 {CleanupItem.FormatBytes(selected.Sum(x => x.SizeBytes))}）移至 Windows 資源回收筒嗎？\n（原始保留檔案完全不會被刪除；若磁碟不支援回收筒或容量不足將自動略過保護）",
             "確認清理重複檔案",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
-        if (confirm != MessageBoxResult.Yes) return;
+        if (confirm != MessageBoxResult.Yes || _isBusy) return;
 
-        SetBusy(true, "正在將勾選重複副本安全移至資源回收筒...");
-        string summary = "重複檔案清理完成";
-        try
+        await RunBusyAsync("正在將勾選重複副本安全移至資源回收筒...", async _ =>
         {
-            var (removed, freed) = await _dupEmptyService.CleanDuplicatesAsync(selected, IsDryRun, AppendLog);
+            var (removed, freed, removedItems) = await _dupEmptyService.CleanDuplicatesWithResultsAsync(selected, IsDryRun, AppendLog);
             if (!IsDryRun)
             {
-                foreach (var item in selected) _duplicateFiles.Remove(item);
+                foreach (var item in removedItems)
+                    _duplicateFiles.Remove(item);
+
                 DupResultsSection.Visibility = _duplicateFiles.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-                UpdateDupEmptyHintVisibility();
+                TxtDupSummaryHeader.Text = $"重複大檔案：剩餘 {_duplicateFiles.Count} 個副本（合計 {CleanupItem.FormatBytes(_duplicateFiles.Sum(f => f.SizeBytes))}）";
+                UpdateDupEmptyHintVisibility("所有選定的重複副本均已安全移至資源回收筒。");
             }
-            summary = $"重複檔案清理完成：{(IsDryRun ? "模擬" : "已")}移除 {removed} 個副本，釋放 {CleanupItem.FormatBytes(freed)}（已存於資源回收筒）";
-        }
-        finally
-        {
-            SetBusy(false, summary);
-        }
+
+            int failedCount = selected.Count - removed;
+            var failSuffix = !IsDryRun && failedCount > 0 ? $"（{failedCount} 個無法移入回收筒已安全保留）" : "";
+            return $"重複檔案清理完成：{(IsDryRun ? "模擬" : "已")}移除 {removed} 個副本，釋放 {CleanupItem.FormatBytes(freed)}{failSuffix}";
+        });
     }
 
     private async void BtnCleanEmptyFolders_Click(object sender, RoutedEventArgs e)
@@ -1437,23 +1787,23 @@ public partial class MainWindow : Window
             return;
         }
 
-        SetBusy(true, "正在移除勾選的空資料夾...");
-        string summary = "空資料夾清理完成";
-        try
+        await RunBusyAsync("正在二次複檢並移除勾選的空資料夾...", async _ =>
         {
-            var removed = await _dupEmptyService.CleanEmptyFoldersAsync(selected, IsDryRun, AppendLog);
+            var (removed, removedItems) = await _dupEmptyService.CleanEmptyFoldersWithResultsAsync(selected, IsDryRun, AppendLog);
             if (!IsDryRun)
             {
-                foreach (var item in selected) _emptyFolders.Remove(item);
+                foreach (var item in removedItems)
+                    _emptyFolders.Remove(item);
+
                 EmptyFoldersSection.Visibility = _emptyFolders.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-                UpdateDupEmptyHintVisibility();
+                TxtEmptyFolderHeader.Text = $"空資料夾：剩餘 {_emptyFolders.Count} 個項目";
+                UpdateDupEmptyHintVisibility("已清理完成，目前沒有待處理的重複檔案或空資料夾。");
             }
-            summary = $"空資料夾清理完成：{(IsDryRun ? "模擬" : "已")}移除 {removed} 個空資料夾（已移至資源回收筒）";
-        }
-        finally
-        {
-            SetBusy(false, summary);
-        }
+
+            int skippedCount = selected.Count - removed;
+            var skipSuffix = !IsDryRun && skippedCount > 0 ? $"（{skippedCount} 個已非空或受保護已保留）" : "";
+            return $"空資料夾清理完成：{(IsDryRun ? "模擬" : "已")}移除 {removed} 個空資料夾{skipSuffix}";
+        });
     }
 
     private void BtnRevealDuplicate_Click(object sender, RoutedEventArgs e)
@@ -1479,16 +1829,16 @@ public partial class MainWindow : Window
         if (st.IsEnabled)
         {
             TxtAutoMaintBadge.Text = "● 已啟用";
-            TxtAutoMaintBadge.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#34D399"));
-            AutoMaintStatusPill.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#132A24"));
-            AutoMaintStatusPill.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#10B981"));
+            TxtAutoMaintBadge.Foreground = BrushEmeraldFg;
+            AutoMaintStatusPill.Background = BrushEmeraldBg;
+            AutoMaintStatusPill.BorderBrush = BrushEmeraldBorder;
         }
         else
         {
             TxtAutoMaintBadge.Text = "● 未啟用";
-            TxtAutoMaintBadge.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8"));
-            AutoMaintStatusPill.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#182234"));
-            AutoMaintStatusPill.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#475569"));
+            TxtAutoMaintBadge.Foreground = BrushMutedFg;
+            AutoMaintStatusPill.Background = BrushMutedBg;
+            AutoMaintStatusPill.BorderBrush = BrushMutedBorder;
         }
     }
 
@@ -1506,51 +1856,37 @@ public partial class MainWindow : Window
             return;
         }
 
-        SetBusy(true, "正在設定 Windows 工作排程器自動維護任務...");
-        string summary = "自動維護排程設定完成";
-        try
+        await RunBusyAsync("正在設定 Windows 工作排程器自動維護任務...", async _ =>
         {
             var ok = await _autoMaintService.EnableScheduleAsync(freqKey, cleanTemp, flushDns, trimSsd, IsDryRun, AppendLog);
             await RefreshAutoMaintStatusAsync();
-            summary = ok
+            return ok
                 ? (IsDryRun ? "模擬預覽完成：將註冊 Windows 定期自動維護排程" : "已成功啟用 Windows 定期自動維護排程")
                 : "排程設定未完成（請確認系統權限或查看詳細內容）";
-        }
-        finally
-        {
-            SetBusy(false, summary);
-        }
+        });
     }
 
     private async void BtnDisableAutoMaint_Click(object sender, RoutedEventArgs e)
     {
-        if (_isBusy) return;
-        SetBusy(true, "正在停用並移除自動維護排程...");
-        try
+        await RunBusyAsync("正在停用並移除自動維護排程...", async _ =>
         {
-            await _autoMaintService.DisableScheduleAsync(IsDryRun, AppendLog);
+            var ok = await _autoMaintService.DisableScheduleAsync(IsDryRun, AppendLog);
             await RefreshAutoMaintStatusAsync();
-        }
-        finally
-        {
-            SetBusy(false, IsDryRun ? "模擬預覽：將移除定期自動維護排程" : "已停用定期自動維護排程");
-        }
+            if (IsDryRun) return "模擬預覽：將移除定期自動維護排程";
+            return ok ? "已停用定期自動維護排程" : "停用排程未完成（請確認是否需管理員權限或查看詳細內容）";
+        });
     }
 
     private async void BtnRunAutoMaintNow_Click(object sender, RoutedEventArgs e)
     {
-        if (_isBusy) return;
-        SetBusy(true, "正在立即測試執行自動維護腳本...");
-        bool ok = false;
-        try
+        await RunBusyAsync("正在立即測試執行自動維護任務...", async _ =>
         {
-            ok = await _autoMaintService.RunNowAsync(IsDryRun, AppendLog);
+            var ok = await _autoMaintService.RunNowAsync(IsDryRun, AppendLog);
             await RefreshAutoMaintStatusAsync();
-        }
-        finally
-        {
-            SetBusy(false, ok ? "自動維護測試執行完成" : "尚未建立自動維護排程，請先點「啟用 / 更新自動維護排程」");
-        }
+            return ok
+                ? "自動維護測試執行完成"
+                : $"尚未建立自動維護設定（{Path.GetFileName(_autoMaintService.ConfigPath)}），請先點「啟用 / 更新自動維護排程」";
+        });
     }
 
     private void BtnOpenAutoMaintLog_Click(object sender, RoutedEventArgs e) => _autoMaintService.OpenMaintenanceLog();
@@ -1559,45 +1895,32 @@ public partial class MainWindow : Window
     private async void BtnPowerPlan_Click(object sender, RoutedEventArgs e)
     {
         if (_isBusy || sender is not Button btn || btn.Tag is not string planKey) return;
-        SetBusy(true, "正在切換電源計畫...");
-        string summary = "電源計畫更新完成";
-        try
+        await RunBusyAsync("正在切換電源計畫...", async _ =>
         {
             await _networkService.SetPowerPlanAsync(planKey, IsDryRun, AppendLog);
             _activePowerPlan = ProcessRunner.GetActivePowerPlanName();
-            TxtActivePowerPlan.Text = $"目前使用中：{_activePowerPlan}";
+            TxtActivePowerPlan.Text = $"目前：{_activePowerPlan}";
             TxtPowerPlanBrief.Text = $"電源計畫：{_activePowerPlan}";
-            summary = IsDryRun ? $"模擬預覽：切換電源計畫 ({planKey})" : $"電源計畫已切換為：{_activePowerPlan}";
-        }
-        finally
-        {
-            SetBusy(false, summary);
-        }
+            return IsDryRun ? $"模擬預覽：切換電源計畫 ({planKey})" : $"電源計畫已切換為：{_activePowerPlan}";
+        });
     }
 
     private async void BtnTrimMemory_Click(object sender, RoutedEventArgs e)
     {
-        if (_isBusy) return;
-        SetBusy(true, "正在整理背景程序工作集以釋放閒置記憶體...");
-        string summary = "記憶體整理完成";
-        try
+        await RunBusyAsync("正在整理背景程序工作集以釋放閒置記憶體...", async _ =>
         {
             var (trimmed, freedMb) = await _memoryService.OptimizeMemoryAsync(IsDryRun, AppendLog);
             await RefreshRamCardOnlyAsync();
-            summary = IsDryRun
+            return IsDryRun
                 ? "模擬預覽完成：將整理背景程序閒置工作集"
                 : $"記憶體釋放完成：整理 {trimmed} 個程序，即時釋放約 {freedMb:0.0} MB";
-        }
-        finally
-        {
-            SetBusy(false, summary);
-        }
+        });
     }
 
-    private void BtnOpenRamModal_Click(object sender, RoutedEventArgs e)
+    private async void BtnOpenRamModal_Click(object sender, RoutedEventArgs e)
     {
         DetailWindow.ShowRamDetail(this, IsDryRun, AppendLog);
-        _ = RefreshRamCardOnlyAsync();
+        try { await RefreshRamCardOnlyAsync(); } catch { /* ignore */ }
     }
 
     private async void BtnApplyPerformance_Click(object sender, RoutedEventArgs e)
@@ -1610,20 +1933,25 @@ public partial class MainWindow : Window
             return;
         }
 
-        SetBusy(true, "正在套用效能與遊戲加速微調...");
-        string summary = "效能優化完成";
-        try
+        bool needsRestart = false;
+        bool needsExplorer = false;
+
+        await RunBusyAsync("正在套用效能與遊戲加速微調...", async _ =>
         {
             var (applied, skipped) = await _tweakCatalog.ApplyTweaksAsync(selected, _backupService, "效能與遊戲加速微調快照", IsDryRun, AppendLog);
+            needsRestart = _tweakCatalog.LastApplyNeedsRestart;
+            needsExplorer = _tweakCatalog.LastApplyNeedsExplorerRestart;
             UpdateOptimizationSummary();
             ReloadSnapshots();
-            summary = $"效能優化完成：已套用 {applied} 項" + (skipped > 0 ? $"（略過 {skipped} 項）" : "") + (IsDryRun ? "（模擬預覽）" : "，已自動備份快照");
+
+            var restartTag = !IsDryRun && needsRestart ? "（部分項目需重開機生效）" : "";
+            var summary = $"效能優化完成：已套用 {applied} 項" + (skipped > 0 ? $"（略過 {skipped} 項）" : "") + (IsDryRun ? "（模擬預覽）" : "，已自動備份快照") + restartTag;
             AppendLog(summary);
-        }
-        finally
-        {
-            SetBusy(false, summary);
-        }
+            return summary;
+        });
+
+        try { await HandlePostTweakRestartNoticeAsync(needsRestart, needsExplorer); }
+        catch (Exception ex) { AppendLog($"[後續提醒異常] {ex.Message}"); }
     }
 
     private async void BtnRevertPerformance_Click(object sender, RoutedEventArgs e)
@@ -1632,85 +1960,76 @@ public partial class MainWindow : Window
         var selected = _performanceTweaks.Where(t => t.IsSelected).ToList();
         if (selected.Count == 0) return;
 
-        SetBusy(true, "正在還原效能設定為預設值...");
-        string summary = "還原完成";
-        try
+        bool needsRestart = false;
+        bool needsExplorer = false;
+
+        await RunBusyAsync("正在還原效能設定為預設值...", async _ =>
         {
             var count = await _tweakCatalog.RevertTweaksAsync(selected, IsDryRun, AppendLog);
+            needsRestart = _tweakCatalog.LastRevertNeedsRestart;
+            needsExplorer = _tweakCatalog.LastRevertNeedsExplorerRestart;
             UpdateOptimizationSummary();
-            summary = $"已還原 {count} 項效能設定為系統預設值";
+
+            var restartTag = !IsDryRun && needsRestart ? "（部分項目需重開機生效）" : "";
+            var summary = $"已還原 {count} 項效能設定為系統預設值{restartTag}";
             AppendLog(summary);
-        }
-        finally
-        {
-            SetBusy(false, summary);
-        }
+            return summary;
+        });
+
+        try { await HandlePostTweakRestartNoticeAsync(needsRestart, needsExplorer); }
+        catch (Exception ex) { AppendLog($"[後續提醒異常] {ex.Message}"); }
     }
 
     private async void BtnReloadDisks_Click(object sender, RoutedEventArgs e)
     {
-        if (_isBusy) return;
-        SetBusy(true, "正在偵測硬碟型號、SSD/HDD 類型與健康狀態...");
-        try
+        await RunBusyAsync("正在偵測硬碟型號、SSD/HDD 類型與健康狀態...", async _ =>
         {
             await ReloadDisksInternalAsync();
-        }
-        finally
-        {
-            SetBusy(false, $"已偵測 {_diskItems.Count} 個本機磁碟槽");
-        }
+            return $"已偵測 {_diskItems.Count} 個本機磁碟槽";
+        });
     }
 
     private async void BtnOptimizeSingleDiskMain_Click(object sender, RoutedEventArgs e)
     {
         if (_isBusy || sender is not Button btn || btn.DataContext is not DiskOptimizeItem disk) return;
-        SetBusy(true, $"正在對 {disk.HeaderTitle} 執行 {disk.RecommendedActionLabel}...");
-        string summary = "磁碟最佳化完成";
-        try
+        await RunBusyAsync($"正在對 {disk.HeaderTitle} 執行 {disk.RecommendedActionLabel}...", async _ =>
         {
             var ok = await _diskService.OptimizeDriveAsync(disk, IsDryRun, AppendLog);
-            summary = ok
+            return ok
                 ? $"{disk.HeaderTitle}（{disk.MediaBadge}）已完成 {disk.RecommendedActionLabel}"
                 : $"{disk.HeaderTitle} 最佳化未完成（請確認已使用系統管理員權限）";
-        }
-        finally
-        {
-            SetBusy(false, summary);
-        }
+        });
     }
 
     private async void BtnOptimizeAllDisks_Click(object sender, RoutedEventArgs e)
     {
         if (_isBusy || _diskItems.Count == 0) return;
-        SetBusy(true, "正在對所有本機磁碟執行智慧最佳化...");
-        int okCount = 0;
-        try
+        await RunBusyAsync("正在對所有本機磁碟執行智慧最佳化...", async _ =>
         {
-            foreach (var d in _diskItems)
+            int okCount = 0;
+            var snapshot = _diskItems.ToList();
+            foreach (var d in snapshot)
             {
                 if (await _diskService.OptimizeDriveAsync(d, IsDryRun, AppendLog))
                     okCount++;
             }
-        }
-        finally
-        {
-            SetBusy(false, $"磁碟智慧最佳化完成：成功處理 {okCount} / {_diskItems.Count} 個磁碟槽");
-        }
+            return $"磁碟智慧最佳化完成：成功處理 {okCount} / {snapshot.Count} 個磁碟槽";
+        });
     }
 
     private void BtnReloadStartup_Click(object sender, RoutedEventArgs e)
     {
         ReloadStartupItems();
-        SetBusy(false, $"已重新載入 {_startupApps.Count} 個開機啟動項目", isFinished: false);
+        SetStatusOnly($"已重新載入 {_startupApps.Count} 個開機啟動項目");
     }
 
     private void StartupToggle_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not CheckBox cb || cb.DataContext is not StartupAppItem item) return;
         var targetState = !item.IsEnabled;
-        var ok = _startupService.SetStartupEnabled(item, targetState, IsDryRun, AppendLog);
-        if (!ok || IsDryRun)
-            cb.IsChecked = item.IsEnabled;
+        _ = _startupService.SetStartupEnabled(item, targetState, IsDryRun, AppendLog);
+        // 永遠透過 BindingExpression 重新同步 OneWay 綁定，避免覆寫本地值破壞後續綁定
+        BindingOperations.GetBindingExpression(cb, ToggleButton.IsCheckedProperty)?.UpdateTarget();
     }
 
     // ==================== 隱私與預載 App ====================
@@ -1718,7 +2037,7 @@ public partial class MainWindow : Window
     {
         foreach (var t in _privacyTweaks)
             t.IsSelected = t.Risk == RiskLevel.Safe;
-        SetBusy(false, "已切換為僅勾選「安全」等級隱私項目", isFinished: false);
+        SetStatusOnly("已切換為僅勾選「安全」等級隱私項目");
     }
 
     private async void BtnApplyPrivacy_Click(object sender, RoutedEventArgs e)
@@ -1731,20 +2050,25 @@ public partial class MainWindow : Window
             return;
         }
 
-        SetBusy(true, "正在套用隱私與去廣告微調...");
-        string summary = "隱私優化完成";
-        try
+        bool needsRestart = false;
+        bool needsExplorer = false;
+
+        await RunBusyAsync("正在套用隱私與去廣告微調...", async _ =>
         {
             var (applied, skipped) = await _tweakCatalog.ApplyTweaksAsync(selected, _backupService, "隱私與去廣告微調快照", IsDryRun, AppendLog);
+            needsRestart = _tweakCatalog.LastApplyNeedsRestart;
+            needsExplorer = _tweakCatalog.LastApplyNeedsExplorerRestart;
             UpdateOptimizationSummary();
             ReloadSnapshots();
-            summary = $"隱私優化完成：已套用 {applied} 項" + (skipped > 0 ? $"（略過 {skipped} 項）" : "") + (IsDryRun ? "（模擬預覽）" : "，已自動備份快照");
+
+            var restartTag = !IsDryRun && needsRestart ? "（部分項目需重開機生效）" : "";
+            var summary = $"隱私優化完成：已套用 {applied} 項" + (skipped > 0 ? $"（略過 {skipped} 項）" : "") + (IsDryRun ? "（模擬預覽）" : "，已自動備份快照") + restartTag;
             AppendLog(summary);
-        }
-        finally
-        {
-            SetBusy(false, summary);
-        }
+            return summary;
+        });
+
+        try { await HandlePostTweakRestartNoticeAsync(needsRestart, needsExplorer); }
+        catch (Exception ex) { AppendLog($"[後續提醒異常] {ex.Message}"); }
     }
 
     private async void BtnRevertPrivacy_Click(object sender, RoutedEventArgs e)
@@ -1753,43 +2077,44 @@ public partial class MainWindow : Window
         var selected = _privacyTweaks.Where(t => t.IsSelected).ToList();
         if (selected.Count == 0) return;
 
-        SetBusy(true, "正在還原隱私設定為系統預設值...");
-        string summary = "還原完成";
-        try
+        bool needsRestart = false;
+        bool needsExplorer = false;
+
+        await RunBusyAsync("正在還原隱私設定為系統預設值...", async _ =>
         {
             var count = await _tweakCatalog.RevertTweaksAsync(selected, IsDryRun, AppendLog);
+            needsRestart = _tweakCatalog.LastRevertNeedsRestart;
+            needsExplorer = _tweakCatalog.LastRevertNeedsExplorerRestart;
             UpdateOptimizationSummary();
-            summary = $"已還原 {count} 項隱私設定為系統預設值";
+
+            var restartTag = !IsDryRun && needsRestart ? "（部分項目需重開機生效）" : "";
+            var summary = $"已還原 {count} 項隱私設定為系統預設值{restartTag}";
             AppendLog(summary);
-        }
-        finally
-        {
-            SetBusy(false, summary);
-        }
+            return summary;
+        });
+
+        try { await HandlePostTweakRestartNoticeAsync(needsRestart, needsExplorer); }
+        catch (Exception ex) { AppendLog($"[後續提醒異常] {ex.Message}"); }
     }
 
     private async void BtnScanBloat_Click(object sender, RoutedEventArgs e)
     {
-        if (_isBusy) return;
-        SetBusy(true, "正在掃描本機已安裝的預載 UWP App...");
-        try
+        await RunBusyAsync("正在掃描本機已安裝的預載 UWP App...", async _ =>
         {
             await _debloatService.ScanInstalledAsync(_bloatApps.ToList(), AppendLog);
-        }
-        finally
-        {
-            var installed = _bloatApps.Count(a => a.IsInstalled);
-            SetBusy(false, $"預載 App 掃描完成：偵測到 {installed} 個可選移除項目");
-        }
+            BloatScanHintCard.Visibility = Visibility.Collapsed;
+            var installed = _bloatApps.Count(a => a.IsInstalled == true);
+            return $"預載 App 掃描完成：偵測到 {installed} 個可選移除項目";
+        });
     }
 
     private async void BtnRemoveBloat_Click(object sender, RoutedEventArgs e)
     {
         if (_isBusy) return;
-        var targets = _bloatApps.Where(a => a.IsSelected && a.IsInstalled).ToList();
+        var targets = _bloatApps.Where(a => a.IsSelected && a.IsInstalled == true).ToList();
         if (targets.Count == 0)
         {
-            MessageBox.Show("請先點擊「掃描已安裝 App」並勾選要移除的預載應用。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show("請先點擊「掃描已安裝」並勾選要移除的預載應用。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
@@ -1798,18 +2123,13 @@ public partial class MainWindow : Window
             "確認移除預載 App",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
-        if (confirm != MessageBoxResult.Yes) return;
+        if (confirm != MessageBoxResult.Yes || _isBusy) return;
 
-        SetBusy(true, "正在移除勾選的預載 App...");
-        int count = 0;
-        try
+        await RunBusyAsync("正在移除勾選的預載 App...", async _ =>
         {
-            count = await _debloatService.RemoveSelectedAsync(targets, IsDryRun, AppendLog);
-        }
-        finally
-        {
-            SetBusy(false, $"預載 App 清理完成：共處理 {count} 個項目");
-        }
+            var count = await _debloatService.RemoveSelectedAsync(targets, IsDryRun, AppendLog);
+            return $"預載 App 清理完成：共處理 {count} 個項目";
+        });
     }
 
     // ==================== 軟體一鍵更新中心 (Winget) ====================
@@ -1838,7 +2158,7 @@ public partial class MainWindow : Window
     {
         if (_isBusy) return;
         _wingetCts?.Dispose();
-        _wingetCts = new CancellationTokenSource();
+        _wingetCts = CancellationTokenSource.CreateLinkedTokenSource(_appCts.Token);
         SetWingetRunningState(true, "取消掃描");
         SetBusy(true, "正在透過 winget 掃描過期軟體版本...");
         string summary = "軟體掃描完成";
@@ -1851,7 +2171,14 @@ public partial class MainWindow : Window
             EmptyUpdatesCard.Visibility = _wingetApps.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             if (!available)
             {
+                TxtEmptyUpdates.Text = "本機尚未安裝或未啟用 winget（Microsoft 應用程式安裝程式），請至 Microsoft Store 安裝「應用程式安裝程式」後再試。";
                 summary = "本機尚未安裝 winget（應用程式安裝程式）";
+            }
+            else if (_wingetApps.Count == 0)
+            {
+                TxtUpdatesSubtitle.Text = "所有軟體皆已是最新版本";
+                TxtEmptyUpdates.Text = "掃描完成：本機可透過 winget 管理的應用程式目前皆已是最新版本！";
+                summary = "軟體版本掃描完成：所有軟體皆已為最新";
             }
             else
             {
@@ -1863,6 +2190,11 @@ public partial class MainWindow : Window
         {
             summary = "已取消軟體版本掃描";
             AppendLog("[已取消] 使用者中止了 winget 掃描。");
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[winget 掃描失敗] {ex.Message}");
+            summary = $"軟體掃描失敗：{ex.Message}";
         }
         finally
         {
@@ -1891,7 +2223,7 @@ public partial class MainWindow : Window
         }
 
         _wingetCts?.Dispose();
-        _wingetCts = new CancellationTokenSource();
+        _wingetCts = CancellationTokenSource.CreateLinkedTokenSource(_appCts.Token);
         SetWingetRunningState(true, "取消更新");
         SetBusy(true, $"正在更新已勾選的 {selected.Count} 款軟體...");
         string summary = "軟體更新完成";
@@ -1908,6 +2240,11 @@ public partial class MainWindow : Window
         {
             summary = "已手動取消軟體更新";
         }
+        catch (Exception ex)
+        {
+            AppendLog($"[winget 更新失敗] {ex.Message}");
+            summary = $"軟體更新失敗：{ex.Message}";
+        }
         finally
         {
             SetWingetRunningState(false);
@@ -1921,13 +2258,14 @@ public partial class MainWindow : Window
     private void BtnRefreshAdapters_Click(object sender, RoutedEventArgs e)
     {
         ReloadAdapters();
-        SetBusy(false, "已重新偵測作用中網路介面卡", isFinished: false);
+        SetStatusOnly("已重新偵測作用中網路介面卡");
     }
 
     private async void BtnDnsPreset_Click(object sender, RoutedEventArgs e)
     {
         if (_isBusy || sender is not Button btn || btn.Tag is not string preset) return;
-        await ApplyDnsPresetByKeyAsync(preset);
+        try { await ApplyDnsPresetByKeyAsync(preset); }
+        catch (Exception ex) { AppendLog($"[DNS 套用失敗] {ex.Message}"); }
     }
 
     private async Task ApplyDnsPresetByKeyAsync(string preset)
@@ -1947,34 +2285,25 @@ public partial class MainWindow : Window
             _ => ("自動取得 (DHCP)", null, null)
         };
 
-        SetBusy(true, $"正在套用 {config.Name}...");
-        string summary = "DNS 設定完成";
-        try
+        await RunBusyAsync($"正在套用 {config.Name}...", async _ =>
         {
             var ok = await _networkService.SetDnsPresetAsync(adapter.Name, config.Name, config.Primary, config.Secondary, IsDryRun, AppendLog);
             ReloadAdapters();
-            summary = ok
+            return ok
                 ? $"DNS 已更新：{adapter.Name} → {config.Name}" + (IsDryRun ? "（模擬預覽）" : "")
                 : "DNS 變更未完成（請確認已使用系統管理員權限）";
-        }
-        finally
-        {
-            SetBusy(false, summary);
-        }
+        });
     }
 
     private async void BtnPingTest_Click(object sender, RoutedEventArgs e)
     {
-        if (_isBusy) return;
-        SetBusy(true, "正在對 4 個節點進行延遲與掉封包診斷（約 2 秒）...");
-        string summary = "延遲診斷完成";
-        try
+        await RunBusyAsync("正在對 4 個節點進行延遲與掉封包診斷（約 2 秒）...", async _ =>
         {
             var report = await _networkService.RunLatencyDiagnosticAsync(AppendLog);
             ListPingNodes.ItemsSource = report.Nodes;
 
             TxtPingOverallGrade.Text = report.OverallGrade;
-            PingOverallPill.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(report.OverallColor));
+            PingOverallPill.Background = GetFrozenBrush(report.OverallColor, BrushSkyBorder);
             PingOverallPill.Visibility = Visibility.Visible;
 
             TxtPingDiagnosisTitle.Text = report.DiagnosisTitle;
@@ -1996,88 +2325,79 @@ public partial class MainWindow : Window
 
             TxtPingPlaceholder.Visibility = Visibility.Collapsed;
             PingResultPanel.Visibility = Visibility.Visible;
-            summary = report.ShortSummary;
-        }
-        finally
-        {
-            SetBusy(false, summary);
-        }
+            return report.ShortSummary;
+        });
     }
 
     private async void BtnPingApplyBestDns_Click(object sender, RoutedEventArgs e)
     {
         if (_isBusy || string.IsNullOrWhiteSpace(_recommendedDnsPresetKey)) return;
-        await ApplyDnsPresetByKeyAsync(_recommendedDnsPresetKey);
+        try { await ApplyDnsPresetByKeyAsync(_recommendedDnsPresetKey); }
+        catch (Exception ex) { AppendLog($"[套用建議 DNS 失敗] {ex.Message}"); }
     }
 
     private async void BtnPingRestoreDhcp_Click(object sender, RoutedEventArgs e)
     {
         if (_isBusy) return;
-        await ApplyDnsPresetByKeyAsync("dhcp");
+        try { await ApplyDnsPresetByKeyAsync("dhcp"); }
+        catch (Exception ex) { AppendLog($"[恢復 DHCP 失敗] {ex.Message}"); }
     }
 
     private async void BtnFlushDns_Click(object sender, RoutedEventArgs e)
     {
-        if (_isBusy) return;
-        SetBusy(true, "正在清除 DNS 快取...");
-        try { await _networkService.FlushDnsAsync(IsDryRun, AppendLog); }
-        finally { SetBusy(false, "DNS 解析快取已清除"); }
+        await RunBusyAsync("正在清除 DNS 快取...", async _ =>
+        {
+            await _networkService.FlushDnsAsync(IsDryRun, AppendLog);
+            return "DNS 解析快取已清除";
+        });
     }
 
     private async void BtnResetNetwork_Click(object sender, RoutedEventArgs e)
     {
-        if (_isBusy) return;
-        SetBusy(true, "正在重設網路堆疊...");
-        try { await _networkService.ResetNetworkStackAsync(IsDryRun, AppendLog); }
-        finally { SetBusy(false, "Winsock / TCP-IP 重設作業結束"); }
+        await RunBusyAsync("正在重設網路堆疊...", async _ =>
+        {
+            await _networkService.ResetNetworkStackAsync(IsDryRun, AppendLog);
+            return "Winsock / TCP-IP 重設作業結束";
+        });
     }
 
     private async void BtnRunSfc_Click(object sender, RoutedEventArgs e)
     {
-        if (_isBusy) return;
-        SetBusy(true, "正在執行 SFC 系統檔案修復...");
-        try
+        await RunBusyAsync("正在執行 SFC 系統檔案修復...", async _ =>
         {
             await _networkService.RunSfcScanAsync(IsDryRun, AppendLog, (pct, _) =>
                 ReportProgress(pct, "SFC 系統檔案掃描進行中"));
-        }
-        finally { SetBusy(false, "SFC 系統檔案掃描結束"); }
+            return "SFC 系統檔案掃描結束";
+        });
     }
 
     private async void BtnRunDism_Click(object sender, RoutedEventArgs e)
     {
-        if (_isBusy) return;
-        SetBusy(true, "正在執行 DISM 系統映像修復...");
-        try
+        await RunBusyAsync("正在執行 DISM 系統映像修復...", async _ =>
         {
             await _networkService.RunDismRepairAsync(IsDryRun, AppendLog, (pct, _) =>
                 ReportProgress(pct, "DISM 系統映像修復進行中"));
-        }
-        finally { SetBusy(false, "DISM 系統映像修復結束"); }
+            return "DISM 系統映像修復結束";
+        });
     }
 
     private async void BtnRestartExplorer_Click(object sender, RoutedEventArgs e)
     {
-        if (_isBusy) return;
-        SetBusy(true, "正在重新啟動檔案總管...");
-        try { await _networkService.RestartExplorerAsync(IsDryRun, AppendLog); }
-        finally { SetBusy(false, "檔案總管已重新啟動"); }
+        await RunBusyAsync("正在重新啟動檔案總管...", async _ =>
+        {
+            await _networkService.RestartExplorerAsync(IsDryRun, AppendLog);
+            return "檔案總管已重新啟動";
+        });
     }
 
     // ==================== 備份與還原中心 ====================
     private async void BtnCreateRestorePoint_Click(object sender, RoutedEventArgs e)
     {
-        if (_isBusy) return;
-        SetBusy(true, "正在建立 Windows 系統還原點...");
-        bool ok = false;
-        try
+        await RunBusyAsync("正在建立 Windows 系統還原點...", async _ =>
         {
-            ok = await _backupService.CreateSystemRestorePointAsync("WinPulse 手動系統還原點", IsDryRun, AppendLog);
-        }
-        finally
-        {
-            SetBusy(false, ok ? "Windows 系統還原點已建立" : "系統還原點未建立（請點右側「詳細內容」檢視原因）");
-        }
+            var ok = await _backupService.CreateSystemRestorePointAsync("WinPulse 手動系統還原點", IsDryRun, AppendLog);
+            return ok ? "Windows 系統還原點已建立" : "系統還原點未建立（請點右側「詳細內容」檢視原因）";
+        });
     }
 
     private void BtnOpenWinRestore_Click(object sender, RoutedEventArgs e) => _backupService.OpenWindowsSystemRestore();
@@ -2087,7 +2407,8 @@ public partial class MainWindow : Window
     private async void BtnRestoreSnapshot_Click(object sender, RoutedEventArgs e)
     {
         if (_isBusy || sender is not Button btn || btn.DataContext is not BackupSnapshot snap) return;
-        await RestoreSnapshotWithConfirmAsync(snap);
+        try { await RestoreSnapshotWithConfirmAsync(snap); }
+        catch (Exception ex) { AppendLog($"[還原快照失敗] {ex.Message}"); }
     }
 
     private async Task RestoreSnapshotWithConfirmAsync(BackupSnapshot snap)
@@ -2097,21 +2418,15 @@ public partial class MainWindow : Window
             "確認還原快照",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
-        if (confirm != MessageBoxResult.Yes) return;
+        if (confirm != MessageBoxResult.Yes || _isBusy) return;
 
-        SetBusy(true, "正在還原登錄檔備份快照...");
-        string summary = "快照還原完成";
-        try
+        await RunBusyAsync("正在還原登錄檔備份快照...", async _ =>
         {
             var (restored, failed) = await _backupService.RestoreSnapshotAsync(snap, IsDryRun, AppendLog);
             _tweakCatalog.RefreshStatus(_privacyTweaks);
             _tweakCatalog.RefreshStatus(_performanceTweaks);
             UpdateOptimizationSummary();
-            summary = $"快照「{snap.Description}」還原完成：已恢復 {restored} 項設定" + (failed > 0 ? $"（略過 {failed} 項）" : "");
-        }
-        finally
-        {
-            SetBusy(false, summary);
-        }
+            return $"快照「{snap.Description}」還原完成：已恢復 {restored} 項設定" + (failed > 0 ? $"（略過 {failed} 項）" : "");
+        });
     }
 }

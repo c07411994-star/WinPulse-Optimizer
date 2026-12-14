@@ -257,11 +257,11 @@ public sealed class TweakCatalog
             Id = "disable_feedback_prompts",
             Title = "停用微軟意見回饋彈窗與雲端剪貼簿同步",
             Description = "不再跳出「您願意推薦 Windows 嗎？」詢問視窗，並關閉跨裝置剪貼簿同步。",
-            DetailNote = "設定 Siuf\\Rules\\NumberOfSIUFInPeriod = 0。",
+            DetailNote = "設定 Siuf\\Rules\\NumberOfSIUFInPeriod = 0 與 Policies\\System\\AllowCrossDeviceClipboard = 0。",
             Category = TweakCategory.Privacy,
             Risk = RiskLevel.Safe,
             IncludeInOneClick = true,
-            RequiresAdmin = false,
+            RequiresAdmin = true,
             IsSelected = true,
             Operations =
             [
@@ -270,6 +270,15 @@ public sealed class TweakCatalog
                     Hive = RegistryHive.CurrentUser,
                     SubKeyPath = @"Software\Microsoft\Siuf\Rules",
                     ValueName = "NumberOfSIUFInPeriod",
+                    ValueKind = RegistryValueKind.DWord,
+                    AppliedValue = 0,
+                    DeleteOnRevert = true
+                },
+                new RegistryOperation
+                {
+                    Hive = RegistryHive.LocalMachine,
+                    SubKeyPath = @"SOFTWARE\Policies\Microsoft\Windows\System",
+                    ValueName = "AllowCrossDeviceClipboard",
                     ValueKind = RegistryValueKind.DWord,
                     AppliedValue = 0,
                     DeleteOnRevert = true
@@ -416,7 +425,7 @@ public sealed class TweakCatalog
                     ValueName = "AutoGameModeEnabled",
                     ValueKind = RegistryValueKind.DWord,
                     AppliedValue = 1,
-                    DefaultValue = 0
+                    DefaultValue = 1
                 }
             ]
         },
@@ -607,35 +616,53 @@ public sealed class TweakCatalog
         }
     ];
 
+    public bool LastApplyNeedsRestart { get; private set; }
+    public bool LastApplyNeedsExplorerRestart { get; private set; }
+    public bool LastRevertNeedsRestart { get; private set; }
+    public bool LastRevertNeedsExplorerRestart { get; private set; }
+
     public static RegistryKey OpenBaseKey(RegistryHive hive) =>
         RegistryKey.OpenBaseKey(hive, Environment.Is64BitOperatingSystem ? RegistryView.Registry64 : RegistryView.Registry32);
+
+    public static bool IsHibernationEnabled()
+    {
+        try
+        {
+            using var baseKey = OpenBaseKey(RegistryHive.LocalMachine);
+            using var powerKey = baseKey.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Power", writable: false);
+            if (powerKey?.GetValue("HibernateEnabled") is int enabled)
+                return enabled != 0;
+        }
+        catch
+        {
+            // fallback to hiberfil.sys check
+        }
+
+        var sysRoot = System.IO.Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\";
+        return System.IO.File.Exists(System.IO.Path.Combine(sysRoot, "hiberfil.sys"));
+    }
+
+    public static bool IsTweakApplied(SystemTweak tweak)
+    {
+        if (tweak.CustomActionId == "hibernation")
+            return !IsHibernationEnabled();
+
+        if (tweak.Operations.Count == 0)
+            return false;
+
+        foreach (var op in tweak.Operations)
+        {
+            if (!IsOperationApplied(op))
+                return false;
+        }
+        return true;
+    }
 
     public void RefreshStatus(IEnumerable<SystemTweak> tweaks)
     {
         foreach (var tweak in tweaks)
         {
-            if (tweak.CustomActionId == "hibernation")
-            {
-                tweak.IsCurrentlyApplied = !System.IO.File.Exists(@"C:\hiberfil.sys");
-                continue;
-            }
-
-            if (tweak.Operations.Count == 0)
-            {
-                tweak.IsCurrentlyApplied = false;
-                continue;
-            }
-
-            bool allApplied = true;
-            foreach (var op in tweak.Operations)
-            {
-                if (!IsOperationApplied(op))
-                {
-                    allApplied = false;
-                    break;
-                }
-            }
-            tweak.IsCurrentlyApplied = allApplied;
+            tweak.IsCurrentlyApplied = IsTweakApplied(tweak);
         }
     }
 
@@ -649,7 +676,10 @@ public sealed class TweakCatalog
                 return false;
 
             if (op.CreateEmptyKeyOnly)
-                return true;
+            {
+                var defVal = subKey.GetValue("", null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                return defVal is string s && s.Length == 0;
+            }
 
             var current = subKey.GetValue(op.ValueName, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
             if (current is null)
@@ -670,6 +700,9 @@ public sealed class TweakCatalog
         bool dryRun,
         Action<string>? log = null)
     {
+        LastApplyNeedsRestart = false;
+        LastApplyNeedsExplorerRestart = false;
+
         var list = tweaks.ToList();
         if (list.Count == 0) return (0, 0);
 
@@ -685,6 +718,14 @@ public sealed class TweakCatalog
 
         foreach (var tweak in list)
         {
+            // Skip tweaks that are already applied so re-running never overwrites backups with already-optimized state
+            if (IsTweakApplied(tweak))
+            {
+                log?.Invoke($"[已套用] 「{tweak.Title}」已處於最佳狀態，略過重複寫入。");
+                skipped++;
+                continue;
+            }
+
             if (tweak.RequiresAdmin && !ProcessRunner.IsAdministrator() && !dryRun)
             {
                 log?.Invoke($"[略過] 「{tweak.Title}」需要系統管理員權限，請點擊左下角提權按鈕。");
@@ -701,15 +742,17 @@ public sealed class TweakCatalog
                 }
                 else
                 {
+                    bool prevHibernate = IsHibernationEnabled();
                     var res = await ProcessRunner.RunAsync("powercfg.exe", "/h off");
                     if (res.Success)
                     {
-                        log?.Invoke($"[完成] 已停用系統休眠並移除 hiberfil.sys。");
+                        snapshot.PreviousHibernateEnabled = prevHibernate;
+                        log?.Invoke("[完成] 已停用系統休眠並移除 hiberfil.sys。");
                         applied++;
                     }
                     else
                     {
-                        log?.Invoke($"[失敗] 停用休眠失敗：{res.StdErr}");
+                        log?.Invoke($"[失敗] 停用休眠失敗：{res.StdErr} {res.StdOut}".Trim());
                         skipped++;
                     }
                 }
@@ -725,11 +768,30 @@ public sealed class TweakCatalog
 
             try
             {
+                var capturedEntries = new List<BackupRegistryEntry>(tweak.Operations.Count);
+                bool anyCaptureFailed = false;
                 foreach (var op in tweak.Operations)
                 {
-                    // 先記錄原本狀態進快照
                     var entry = BackupService.CaptureRegistryEntry(op.Hive, op.SubKeyPath, op.ValueName);
-                    snapshot.RegistryEntries.Add(entry);
+                    if (entry.CaptureFailed)
+                    {
+                        anyCaptureFailed = true;
+                        break;
+                    }
+                    capturedEntries.Add(entry);
+                }
+
+                if (anyCaptureFailed)
+                {
+                    log?.Invoke($"[略過] 無法安全備份「{tweak.Title}」原始登錄檔狀態，為確保可還原已略過套用。");
+                    skipped++;
+                    continue;
+                }
+
+                for (int i = 0; i < tweak.Operations.Count; i++)
+                {
+                    var op = tweak.Operations[i];
+                    snapshot.RegistryEntries.Add(capturedEntries[i]);
 
                     using var baseKey = OpenBaseKey(op.Hive);
                     using var subKey = baseKey.CreateSubKey(op.SubKeyPath, writable: true);
@@ -738,6 +800,9 @@ public sealed class TweakCatalog
 
                     subKey.SetValue(op.ValueName, op.AppliedValue, op.ValueKind);
                 }
+
+                if (tweak.RequiresRestart) LastApplyNeedsRestart = true;
+                if (tweak.RequiresExplorerRestart) LastApplyNeedsExplorerRestart = true;
 
                 log?.Invoke($"[完成] 已套用：{tweak.Title}");
                 applied++;
@@ -749,10 +814,18 @@ public sealed class TweakCatalog
             }
         }
 
-        if (!dryRun && snapshot.RegistryEntries.Count > 0)
+        if (!dryRun && (snapshot.RegistryEntries.Count > 0 || snapshot.PreviousHibernateEnabled.HasValue))
         {
             var path = backupService.SaveSnapshot(snapshot);
             log?.Invoke($"[安全備份] 已自動儲存登錄檔備份快照：{System.IO.Path.GetFileName(path)}");
+        }
+
+        if (!dryRun)
+        {
+            if (LastApplyNeedsRestart)
+                log?.Invoke("[提示] 部分已套用的進階設定（如 HAGS）需重新開機後才會完全生效。");
+            else if (LastApplyNeedsExplorerRestart)
+                log?.Invoke("[提示] 部分介面／右鍵選單設定需重新啟動檔案總管（Explorer）後立即生效。");
         }
 
         RefreshStatus(list);
@@ -764,6 +837,9 @@ public sealed class TweakCatalog
         bool dryRun,
         Action<string>? log = null)
     {
+        LastRevertNeedsRestart = false;
+        LastRevertNeedsExplorerRestart = false;
+
         int reverted = 0;
         var list = tweaks.ToList();
 
@@ -785,7 +861,7 @@ public sealed class TweakCatalog
                 else
                 {
                     var res = await ProcessRunner.RunAsync("powercfg.exe", "/h on");
-                    log?.Invoke(res.Success ? "[還原] 已重新啟用系統休眠。" : $"[失敗] 恢復休眠失敗：{res.StdErr}");
+                    log?.Invoke(res.Success ? "[還原] 已重新啟用系統休眠。" : $"[失敗] 恢復休眠失敗：{res.StdErr} {res.StdOut}".Trim());
                     if (res.Success) reverted++;
                 }
                 continue;
@@ -805,8 +881,8 @@ public sealed class TweakCatalog
                     using var baseKey = OpenBaseKey(op.Hive);
                     if (op.CreateEmptyKeyOnly && op.DeleteOnRevert)
                     {
-                        var parentPath = op.SubKeyPath.Contains(@"\InprocServer32")
-                            ? op.SubKeyPath[..op.SubKeyPath.LastIndexOf(@"\InprocServer32", StringComparison.Ordinal)]
+                        var parentPath = op.SubKeyPath.Contains(@"\InprocServer32", StringComparison.OrdinalIgnoreCase)
+                            ? op.SubKeyPath[..op.SubKeyPath.LastIndexOf(@"\InprocServer32", StringComparison.OrdinalIgnoreCase)]
                             : op.SubKeyPath;
                         baseKey.DeleteSubKeyTree(parentPath, throwOnMissingSubKey: false);
                         continue;
@@ -825,6 +901,9 @@ public sealed class TweakCatalog
                     }
                 }
 
+                if (tweak.RequiresRestart) LastRevertNeedsRestart = true;
+                if (tweak.RequiresExplorerRestart) LastRevertNeedsExplorerRestart = true;
+
                 log?.Invoke($"[已還原] {tweak.Title} 已恢復為 Windows 預設值。");
                 reverted++;
             }
@@ -832,6 +911,14 @@ public sealed class TweakCatalog
             {
                 log?.Invoke($"[失敗] 還原「{tweak.Title}」失敗：{ex.Message}");
             }
+        }
+
+        if (!dryRun)
+        {
+            if (LastRevertNeedsRestart)
+                log?.Invoke("[提示] 部分已還原的進階設定需重新開機後生效。");
+            else if (LastRevertNeedsExplorerRestart)
+                log?.Invoke("[提示] 部分已還原的介面設定需重新啟動檔案總管後生效。");
         }
 
         RefreshStatus(list);

@@ -2,6 +2,9 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 using WinPulseOptimizer.Models;
 
 namespace WinPulseOptimizer.Services;
@@ -15,54 +18,391 @@ public sealed class DuplicateAndEmptyCleanerService
         ".git", ".svn", ".hg", "node_modules", ".venv", "venv", "__pycache__", ".vs", "bin", "obj"
     };
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct SHFILEOPSTRUCT
+    // OneDrive / Cloud Files placeholder flags: skip so scanning/hashing never triggers mass downloads
+    internal const FileAttributes CloudPlaceholderMask =
+        FileAttributes.ReparsePoint |
+        FileAttributes.Offline |
+        (FileAttributes)0x00400000 | // FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+        (FileAttributes)0x00040000;  // FILE_ATTRIBUTE_RECALL_ON_OPEN
+
+    private static readonly Guid FolderIdDownloads = new("374DE290-123F-4565-9164-39C4925E467B");
+    private static readonly Guid ClsidFileOperation = new("3AD05575-8857-4850-9277-11B85BDB8E09");
+    private static readonly Guid IidIShellItem = new("43826D1E-E718-42EE-BC55-A1E261C37BFE");
+
+    private const uint FOF_SILENT = 0x00000004;
+    private const uint FOF_NOCONFIRMATION = 0x00000010;
+    private const uint FOF_ALLOWUNDO = 0x00000040;
+    private const uint FOF_NOERRORUI = 0x00000400;
+    private const uint FOF_WANTNUKEWARNING = 0x00004000;
+    private const uint FOFX_RECYCLEONDELETE = 0x00080000;
+    private const uint FOFX_EARLYFAILURE = 0x00100000;
+
+    private const uint FILE_SHARE_READ = 0x00000001;
+    private const uint FILE_SHARE_WRITE = 0x00000002;
+    private const uint FILE_SHARE_DELETE = 0x00000004;
+    private const uint OPEN_EXISTING = 3;
+    private const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SHQUERYRBINFO
     {
-        public IntPtr hwnd;
-        public uint wFunc;
-        public string pFrom;
-        public string? pTo;
-        public ushort fFlags;
-        public bool fAnyOperationsAborted;
-        public IntPtr hNameMappings;
-        public string? lpszProgressTitle;
+        public int cbSize;
+        public long i64Size;
+        public long i64NumItems;
     }
 
-    private const uint FO_DELETE = 0x0003;
-    private const ushort FOF_SILENT = 0x0004;
-    private const ushort FOF_NOCONFIRMATION = 0x0010;
-    private const ushort FOF_ALLOWUNDO = 0x0040;
-    private const ushort FOF_NOERRORUI = 0x0400;
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BY_HANDLE_FILE_INFORMATION
+    {
+        public uint FileAttributes;
+        public System.Runtime.InteropServices.ComTypes.FILETIME CreationTime;
+        public System.Runtime.InteropServices.ComTypes.FILETIME LastAccessTime;
+        public System.Runtime.InteropServices.ComTypes.FILETIME LastWriteTime;
+        public uint VolumeSerialNumber;
+        public uint FileSizeHigh;
+        public uint FileSizeLow;
+        public uint NumberOfLinks;
+        public uint FileIndexHigh;
+        public uint FileIndexLow;
+    }
+
+    [ComImport]
+    [Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellItem
+    {
+    }
+
+    [ComImport]
+    [Guid("947AAB5F-0A5C-4C13-B4D6-4BF7836FC9F8")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IFileOperation
+    {
+        [PreserveSig] int Advise(IntPtr pfops, out uint pdwCookie);
+        [PreserveSig] int Unadvise(uint dwCookie);
+        [PreserveSig] int SetOperationFlags(uint dwOperationFlags);
+        [PreserveSig] int SetProgressMessage([MarshalAs(UnmanagedType.LPWStr)] string pszMessage);
+        [PreserveSig] int SetProgressDialog(IntPtr popd);
+        [PreserveSig] int SetProperties(IntPtr pproparray);
+        [PreserveSig] int SetOwnerWindow(IntPtr hwndOwner);
+        [PreserveSig] int ApplyPropertiesToItem(IShellItem psiItem);
+        [PreserveSig] int ApplyPropertiesToItems(IntPtr punkItems);
+        [PreserveSig] int RenameItem(IShellItem psiItem, [MarshalAs(UnmanagedType.LPWStr)] string pszNewName, IntPtr pfopsItem);
+        [PreserveSig] int RenameItems(IntPtr pUnkItems, [MarshalAs(UnmanagedType.LPWStr)] string pszNewName);
+        [PreserveSig] int MoveItem(IShellItem psiItem, IShellItem psiDestinationFolder, [MarshalAs(UnmanagedType.LPWStr)] string? pszNewName, IntPtr pfopsItem);
+        [PreserveSig] int MoveItems(IntPtr punkItems, IShellItem psiDestinationFolder);
+        [PreserveSig] int CopyItem(IShellItem psiItem, IShellItem psiDestinationFolder, [MarshalAs(UnmanagedType.LPWStr)] string? pszNewName, IntPtr pfopsItem);
+        [PreserveSig] int CopyItems(IntPtr punkItems, IShellItem psiDestinationFolder);
+        [PreserveSig] int DeleteItem(IShellItem psiItem, IntPtr pfopsItem);
+        [PreserveSig] int DeleteItems(IntPtr punkItems);
+        [PreserveSig] int NewItem(IShellItem psiDestinationFolder, uint dwFileAttributes, [MarshalAs(UnmanagedType.LPWStr)] string pszName, [MarshalAs(UnmanagedType.LPWStr)] string? pszTemplateName, IntPtr pfopsItem);
+        [PreserveSig] int PerformOperations();
+        [PreserveSig] int GetAnyOperationsAborted([MarshalAs(UnmanagedType.Bool)] out bool pfAnyOperationsAborted);
+    }
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
-    private static extern int SHFileOperation(ref SHFILEOPSTRUCT lpFileOp);
+    private static extern int SHGetKnownFolderPath(
+        [MarshalAs(UnmanagedType.LPStruct)] Guid rfid,
+        uint dwFlags,
+        IntPtr hToken,
+        out IntPtr ppszPath);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHQueryRecycleBin(string? pszRootPath, ref SHQUERYRBINFO pSHQueryRBInfo);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
+    private static extern int SHCreateItemFromParsingName(
+        [MarshalAs(UnmanagedType.LPWStr)] string pszPath,
+        IntPtr pbc,
+        in Guid riid,
+        [MarshalAs(UnmanagedType.Interface)] out IShellItem ppv);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(
+        string lpFileName,
+        uint dwDesiredAccess,
+        uint dwShareMode,
+        IntPtr lpSecurityAttributes,
+        uint dwCreationDisposition,
+        uint dwFlagsAndAttributes,
+        IntPtr hTemplateFile);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetFileInformationByHandle(
+        SafeFileHandle hFile,
+        out BY_HANDLE_FILE_INFORMATION lpFileInformation);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetVolumeNameForVolumeMountPointW(
+        string lpszVolumeMountPoint,
+        [Out] StringBuilder lpszVolumeName,
+        uint cchBufferLength);
+
+    internal static string? TryGetKnownFolderPath(Guid folderId)
+    {
+        IntPtr ptr = IntPtr.Zero;
+        try
+        {
+            if (SHGetKnownFolderPath(folderId, 0, IntPtr.Zero, out ptr) == 0 && ptr != IntPtr.Zero)
+                return Marshal.PtrToStringUni(ptr);
+        }
+        catch { /* ignore */ }
+        finally
+        {
+            if (ptr != IntPtr.Zero)
+                Marshal.FreeCoTaskMem(ptr);
+        }
+        return null;
+    }
+
+    internal static string GetDownloadsFolderPath()
+    {
+        var known = TryGetKnownFolderPath(FolderIdDownloads);
+        if (!string.IsNullOrWhiteSpace(known))
+            return known;
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+    }
+
+    internal static List<string> NormalizeAndPruneRoots(IEnumerable<string> rawRoots)
+    {
+        var canonical = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in rawRoots)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            try
+            {
+                var full = Path.GetFullPath(raw);
+                var root = Path.GetPathRoot(full);
+                var normalized = (root is not null && full.Equals(root, StringComparison.OrdinalIgnoreCase))
+                    ? full
+                    : full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (Directory.Exists(normalized))
+                    canonical.Add(normalized);
+            }
+            catch { /* ignore invalid path */ }
+        }
+
+        // Sort shortest first so ancestor roots always precede nested child roots (e.g. OneDrive Desktop inside Documents)
+        var ordered = canonical.OrderBy(p => p.Length).ThenBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+        var pruned = new List<string>();
+        foreach (var candidate in ordered)
+        {
+            bool isNested = false;
+            foreach (var accepted in pruned)
+            {
+                var prefix = accepted.EndsWith(Path.DirectorySeparatorChar)
+                    ? accepted
+                    : accepted + Path.DirectorySeparatorChar;
+                if (candidate.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    isNested = true;
+                    break;
+                }
+            }
+            if (!isNested)
+                pruned.Add(candidate);
+        }
+
+        return pruned;
+    }
+
+    private static bool TryGetFileIdentity(string path, out (uint VolumeSerial, uint FileIndexHigh, uint FileIndexLow) identity)
+    {
+        identity = default;
+        try
+        {
+            using var handle = CreateFileW(
+                path,
+                0, // metadata-only access: never hydrates cloud placeholders or requires read lock
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                IntPtr.Zero,
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS,
+                IntPtr.Zero);
+
+            if (handle.IsInvalid)
+                return false;
+
+            if (!GetFileInformationByHandle(handle, out var info))
+                return false;
+
+            identity = (info.VolumeSerialNumber, info.FileIndexHigh, info.FileIndexLow);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool CanSafelyRecycle(string fullPath)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath))
+            return false;
+        if (fullPath.StartsWith(@"\\", StringComparison.Ordinal))
+            return false; // Network/UNC paths have no local Recycle Bin
+
+        var root = Path.GetPathRoot(fullPath);
+        if (string.IsNullOrWhiteSpace(root))
+            return false;
+
+        try
+        {
+            var drive = new DriveInfo(root);
+            if (!drive.IsReady || drive.DriveType != DriveType.Fixed)
+                return false;
+        }
+        catch
+        {
+            return false;
+        }
+
+        // Verify volume exposes a working Recycle Bin
+        var rbInfo = new SHQUERYRBINFO { cbSize = Marshal.SizeOf<SHQUERYRBINFO>() };
+        if (SHQueryRecycleBin(root, ref rbInfo) != 0)
+            return false;
+
+        // Check BitBucket volume settings: refuse if NukeOnDelete is enabled or file exceeds MaxCapacity
+        try
+        {
+            var volBuf = new StringBuilder(64);
+            var mountRoot = root.EndsWith('\\') ? root : root + "\\";
+            if (GetVolumeNameForVolumeMountPointW(mountRoot, volBuf, (uint)volBuf.Capacity))
+            {
+                var volName = volBuf.ToString(); // \\?\Volume{GUID}\
+                int braceStart = volName.IndexOf('{');
+                int braceEnd = volName.IndexOf('}');
+                if (braceStart >= 0 && braceEnd > braceStart)
+                {
+                    var volGuid = volName[braceStart..(braceEnd + 1)];
+                    using var key = Registry.CurrentUser.OpenSubKey(
+                        $@"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\{volGuid}",
+                        writable: false);
+                    if (key is not null)
+                    {
+                        if (key.GetValue("NukeOnDelete") is int nuke && nuke != 0)
+                            return false;
+
+                        if (File.Exists(fullPath) && key.GetValue("MaxCapacity") is int maxMb && maxMb > 0)
+                        {
+                            long fileBytes = new FileInfo(fullPath).Length;
+                            long maxBytes = maxMb * 1024L * 1024L;
+                            if (fileBytes >= maxBytes)
+                                return false;
+                        }
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Continue to IFileOperation FOFX_RECYCLEONDELETE check
+        }
+
+        return true;
+    }
 
     public static bool MoveToRecycleBin(string path)
     {
-        var op = new SHFILEOPSTRUCT
+        if (string.IsNullOrWhiteSpace(path))
+            return false;
+
+        string fullPath;
+        try
         {
-            wFunc = FO_DELETE,
-            pFrom = path + "\0\0",
-            fFlags = (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI)
-        };
-        return SHFileOperation(ref op) == 0 && !op.fAnyOperationsAborted;
+            fullPath = Path.GetFullPath(path);
+        }
+        catch
+        {
+            return false;
+        }
+
+        if (!File.Exists(fullPath) && !Directory.Exists(fullPath))
+            return false;
+
+        if (!CanSafelyRecycle(fullPath))
+            return false;
+
+        bool result = false;
+        if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA)
+        {
+            result = RecycleViaFileOperationSta(fullPath);
+        }
+        else
+        {
+            var staThread = new Thread(() => result = RecycleViaFileOperationSta(fullPath))
+            {
+                IsBackground = true
+            };
+            staThread.SetApartmentState(ApartmentState.STA);
+            staThread.Start();
+            staThread.Join();
+        }
+
+        return result;
+    }
+
+    private static bool RecycleViaFileOperationSta(string fullPath)
+    {
+        IFileOperation? fileOp = null;
+        IShellItem? shellItem = null;
+        try
+        {
+            var opType = Type.GetTypeFromCLSID(ClsidFileOperation);
+            if (opType is null)
+                return false;
+
+            fileOp = Activator.CreateInstance(opType) as IFileOperation;
+            if (fileOp is null)
+                return false;
+
+            // FOFX_RECYCLEONDELETE guarantees Windows fails instead of silently permanently deleting
+            uint flags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT | FOF_WANTNUKEWARNING | FOFX_RECYCLEONDELETE | FOFX_EARLYFAILURE;
+            if (fileOp.SetOperationFlags(flags) != 0)
+                return false;
+
+            if (SHCreateItemFromParsingName(fullPath, IntPtr.Zero, in IidIShellItem, out shellItem) != 0 || shellItem is null)
+                return false;
+
+            if (fileOp.DeleteItem(shellItem, IntPtr.Zero) != 0)
+                return false;
+
+            int hr = fileOp.PerformOperations();
+            if (hr != 0)
+                return false;
+
+            if (fileOp.GetAnyOperationsAborted(out bool aborted) == 0 && aborted)
+                return false;
+
+            return !File.Exists(fullPath) && !Directory.Exists(fullPath);
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (shellItem is not null) Marshal.ReleaseComObject(shellItem);
+            if (fileOp is not null) Marshal.ReleaseComObject(fileOp);
+        }
     }
 
     private static List<string> ResolveRoots(string scopePath)
     {
         if (scopePath == "user_folders")
         {
-            var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            return
+            return NormalizeAndPruneRoots(
             [
-                Path.Combine(profile, "Downloads"),
+                GetDownloadsFolderPath(),
                 Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
                 Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
                 Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
                 Environment.GetFolderPath(Environment.SpecialFolder.MyVideos)
-            ];
+            ]);
         }
-        return [scopePath];
+        return NormalizeAndPruneRoots([scopePath]);
     }
 
     public Task<List<DuplicateFileItem>> ScanDuplicatesAsync(
@@ -76,15 +416,36 @@ public sealed class DuplicateAndEmptyCleanerService
         {
             var roots = ResolveRoots(scopePath);
             var bySize = new Dictionary<long, List<FileInfo>>();
+            var visitedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             onProgress?.Invoke(10, "階段 1/3：依檔案大小快速分組...");
             foreach (var root in roots)
             {
                 if (!Directory.Exists(root)) continue;
-                CollectFilesBySize(root, minBytes, bySize, ct);
+                CollectFilesBySize(root, minBytes, bySize, visitedPaths, ct);
             }
 
-            var sizeGroups = bySize.Values.Where(g => g.Count >= 2).ToList();
+            // Deduplicate NTFS hard links within same-size groups before hashing so hard links are never flagged as duplicates
+            var sizeGroups = new List<List<FileInfo>>();
+            foreach (var group in bySize.Values.Where(g => g.Count >= 2))
+            {
+                if (ct.IsCancellationRequested) break;
+                var uniqueInodes = new HashSet<(uint VolumeSerial, uint FileIndexHigh, uint FileIndexLow)>();
+                var distinctFiles = new List<FileInfo>(group.Count);
+                foreach (var fi in group)
+                {
+                    if (TryGetFileIdentity(fi.FullName, out var inode))
+                    {
+                        if (!uniqueInodes.Add(inode))
+                            continue; // Same NTFS file (hard link) -> never treat as removable duplicate
+                    }
+                    distinctFiles.Add(fi);
+                }
+
+                if (distinctFiles.Count >= 2)
+                    sizeGroups.Add(distinctFiles);
+            }
+
             onProgress?.Invoke(40, $"階段 2/3：比對 {sizeGroups.Count} 組同大小檔案前導雜湊...");
 
             var preHashGroups = new Dictionary<string, List<FileInfo>>();
@@ -142,6 +503,9 @@ public sealed class DuplicateAndEmptyCleanerService
                 for (int i = 1; i < ordered.Count; i++)
                 {
                     var dup = ordered[i];
+                    if (string.Equals(dup.FullName, original.FullName, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
                     results.Add(new DuplicateFileItem
                     {
                         FileName = dup.Name,
@@ -198,7 +562,7 @@ public sealed class DuplicateAndEmptyCleanerService
         try
         {
             var di = new DirectoryInfo(dirPath);
-            if ((di.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System)) != 0)
+            if ((di.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System | FileAttributes.Offline)) != 0)
                 return false;
             if (ProtectedDirNames.Contains(di.Name) || di.Name.StartsWith('.'))
                 return false;
@@ -236,16 +600,57 @@ public sealed class DuplicateAndEmptyCleanerService
         }
     }
 
-    public Task<(int Removed, long FreedBytes)> CleanDuplicatesAsync(
+    private static bool IsDirectoryRecursivelyEmptySafe(string dirPath)
+    {
+        try
+        {
+            var di = new DirectoryInfo(dirPath);
+            if (!di.Exists)
+                return false;
+            if ((di.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System | FileAttributes.Offline)) != 0)
+                return false;
+            if (ProtectedDirNames.Contains(di.Name) || di.Name.StartsWith('.'))
+                return false;
+
+            if (Directory.EnumerateFiles(dirPath).Any())
+                return false;
+
+            foreach (var sub in Directory.EnumerateDirectories(dirPath))
+            {
+                if (!IsDirectoryRecursivelyEmptySafe(sub))
+                    return false;
+            }
+
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public async Task<(int Removed, long FreedBytes)> CleanDuplicatesAsync(
         IEnumerable<DuplicateFileItem> selected,
         bool dryRun,
         Action<string>? log = null)
     {
+        var result = await CleanDuplicatesWithResultsAsync(selected, dryRun, log);
+        return (result.Removed, result.FreedBytes);
+    }
+
+    public Task<(int Removed, long FreedBytes, List<DuplicateFileItem> RemovedItems)> CleanDuplicatesWithResultsAsync(
+        IEnumerable<DuplicateFileItem> selected,
+        bool dryRun,
+        Action<string>? log = null)
+    {
+        var items = selected.ToList();
         return Task.Run(() =>
         {
             int removed = 0;
             long freed = 0;
-            foreach (var item in selected)
+            var removedItems = new List<DuplicateFileItem>();
+
+            foreach (var item in items)
             {
                 if (!File.Exists(item.DuplicatePath)) continue;
                 if (dryRun)
@@ -256,32 +661,61 @@ public sealed class DuplicateAndEmptyCleanerService
                     continue;
                 }
 
+                // Safety check: ensure original copy still exists before removing duplicate
+                if (!File.Exists(item.OriginalPath))
+                {
+                    log?.Invoke($"[安全略過] 保留原檔已不存在，為防止誤刪唯一副本已略過：{item.DuplicatePath}");
+                    continue;
+                }
+
                 if (MoveToRecycleBin(item.DuplicatePath))
                 {
                     removed++;
                     freed += item.SizeBytes;
+                    removedItems.Add(item);
                     log?.Invoke($"[已移至回收筒] {item.DuplicatePath}（{item.SizeFormatted}）");
                 }
                 else
                 {
-                    log?.Invoke($"[略過] 無法移除：{item.DuplicatePath}");
+                    log?.Invoke($"[略過] 無法安全移至資源回收筒（可能超出回收筒配額、位於外接/網路磁碟或檔案被鎖定）：{item.DuplicatePath}");
                 }
             }
-            return (removed, freed);
+
+            return (removed, freed, removedItems);
         });
     }
 
-    public Task<int> CleanEmptyFoldersAsync(
+    public async Task<int> CleanEmptyFoldersAsync(
         IEnumerable<EmptyFolderItem> selected,
         bool dryRun,
         Action<string>? log = null)
     {
+        var result = await CleanEmptyFoldersWithResultsAsync(selected, dryRun, log);
+        return result.Removed;
+    }
+
+    public Task<(int Removed, List<EmptyFolderItem> RemovedItems)> CleanEmptyFoldersWithResultsAsync(
+        IEnumerable<EmptyFolderItem> selected,
+        bool dryRun,
+        Action<string>? log = null)
+    {
+        var items = selected.ToList();
         return Task.Run(() =>
         {
             int removed = 0;
-            foreach (var item in selected)
+            var removedItems = new List<EmptyFolderItem>();
+
+            foreach (var item in items)
             {
                 if (!Directory.Exists(item.FullPath)) continue;
+
+                // Re-verify emptiness immediately before deletion to prevent TOCTOU data loss
+                if (!IsDirectoryRecursivelyEmptySafe(item.FullPath))
+                {
+                    log?.Invoke($"[安全略過] 資料夾已非空或包含受保護/隱藏項目，已略過：{item.FullPath}");
+                    continue;
+                }
+
                 if (dryRun)
                 {
                     log?.Invoke($"[模擬預覽] 將移除空資料夾至回收筒：{item.FullPath}");
@@ -292,18 +726,25 @@ public sealed class DuplicateAndEmptyCleanerService
                 if (MoveToRecycleBin(item.FullPath))
                 {
                     removed++;
+                    removedItems.Add(item);
                     log?.Invoke($"[已移除空資料夾] {item.FullPath}");
                 }
                 else
                 {
-                    log?.Invoke($"[略過] 無法移除資料夾：{item.FullPath}");
+                    log?.Invoke($"[略過] 無法安全移至資源回收筒：{item.FullPath}");
                 }
             }
-            return removed;
+
+            return (removed, removedItems);
         });
     }
 
-    private static void CollectFilesBySize(string dir, long minBytes, Dictionary<long, List<FileInfo>> bySize, CancellationToken ct)
+    private static void CollectFilesBySize(
+        string dir,
+        long minBytes,
+        Dictionary<long, List<FileInfo>> bySize,
+        HashSet<string> visitedPaths,
+        CancellationToken ct)
     {
         if (ct.IsCancellationRequested) return;
         try
@@ -315,7 +756,10 @@ public sealed class DuplicateAndEmptyCleanerService
                 {
                     var fi = new FileInfo(file);
                     if (fi.Length < minBytes) continue;
-                    if ((fi.Attributes & (FileAttributes.System | FileAttributes.ReparsePoint)) != 0) continue;
+                    if ((fi.Attributes & (FileAttributes.System | CloudPlaceholderMask)) != 0) continue;
+
+                    var canonical = Path.GetFullPath(fi.FullName);
+                    if (!visitedPaths.Add(canonical)) continue;
 
                     if (!bySize.TryGetValue(fi.Length, out var list))
                     {
@@ -333,9 +777,9 @@ public sealed class DuplicateAndEmptyCleanerService
                 try
                 {
                     var di = new DirectoryInfo(sub);
-                    if ((di.Attributes & (FileAttributes.ReparsePoint | FileAttributes.System)) != 0) continue;
+                    if ((di.Attributes & (FileAttributes.ReparsePoint | FileAttributes.System | FileAttributes.Offline)) != 0) continue;
                     if (ProtectedDirNames.Contains(di.Name)) continue;
-                    CollectFilesBySize(sub, minBytes, bySize, ct);
+                    CollectFilesBySize(sub, minBytes, bySize, visitedPaths, ct);
                 }
                 catch { /* skip */ }
             }
@@ -348,9 +792,16 @@ public sealed class DuplicateAndEmptyCleanerService
         try
         {
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            var buf = new byte[Math.Min(65536, fs.Length)];
-            int read = fs.Read(buf, 0, buf.Length);
-            return Convert.ToHexString(SHA256.HashData(buf.AsSpan(0, read)));
+            int targetLen = (int)Math.Min(65536L, fs.Length);
+            var buf = new byte[targetLen];
+            int totalRead = 0;
+            while (totalRead < targetLen)
+            {
+                int r = fs.Read(buf, totalRead, targetLen - totalRead);
+                if (r == 0) break;
+                totalRead += r;
+            }
+            return Convert.ToHexString(SHA256.HashData(buf.AsSpan(0, totalRead)));
         }
         catch { return null; }
     }
@@ -369,8 +820,12 @@ public sealed class DuplicateAndEmptyCleanerService
     public static void RevealPath(string path)
     {
         if (File.Exists(path))
-            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+        {
+            using var _ = Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+        }
         else if (Directory.Exists(path))
-            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
+        {
+            using var _ = Process.Start(new ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
+        }
     }
 }

@@ -1,5 +1,6 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Windows;
 using WinPulseOptimizer.Models;
 
 namespace WinPulseOptimizer.Services;
@@ -10,8 +11,19 @@ public sealed class CleanupService
     private const uint SHERB_NOPROGRESSUI = 0x00000002;
     private const uint SHERB_NOSOUND = 0x00000004;
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SHQUERYRBINFO
+    {
+        public int cbSize;
+        public long i64Size;
+        public long i64NumItems;
+    }
+
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern int SHEmptyRecycleBin(IntPtr hwnd, string? pszRootPath, uint dwFlags);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHQueryRecycleBin(string? pszRootPath, ref SHQUERYRBINFO pSHQueryRBInfo);
 
     public List<CleanupItem> CreateDefaultItems()
     {
@@ -85,9 +97,9 @@ public sealed class CleanupService
             new CleanupItem
             {
                 Id = "browser_cache",
-                Title = "Edge / Chrome 網頁暫存快取",
-                Description = "僅清除網頁暫存檔（Cache_Data），絕不刪除書籤、密碼、瀏覽紀錄與登入狀態。",
-                TargetPathDisplay = "Edge & Chrome Default\\Cache\\Cache_Data",
+                Title = "Edge / Chrome / Brave 網頁暫存快取",
+                Description = "清除所有瀏覽器設定檔的 Cache_Data 與 Code Cache，絕不刪除書籤、密碼、瀏覽紀錄與登入狀態。",
+                TargetPathDisplay = "Edge / Chrome / Brave（所有設定檔 Cache & Code Cache）",
                 RequiresAdmin = false,
                 IncludeInOneClick = true,
                 IsSelected = true
@@ -105,12 +117,57 @@ public sealed class CleanupService
         ];
     }
 
+    private static List<(string Dir, string Pattern)> EnumerateChromiumCacheDirs(string userDataRoot)
+    {
+        var results = new List<(string Dir, string Pattern)>();
+        if (!Directory.Exists(userDataRoot))
+            return results;
+
+        try
+        {
+            foreach (var profileDir in Directory.EnumerateDirectories(userDataRoot))
+            {
+                try
+                {
+                    var di = new DirectoryInfo(profileDir);
+                    if ((di.Attributes & FileAttributes.ReparsePoint) != 0)
+                        continue;
+
+                    if (di.Name.Equals("Default", StringComparison.OrdinalIgnoreCase) ||
+                        di.Name.StartsWith("Profile ", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var cacheData = Path.Combine(profileDir, "Cache", "Cache_Data");
+                        if (Directory.Exists(cacheData))
+                            results.Add((cacheData, "*"));
+
+                        var codeCacheJs = Path.Combine(profileDir, "Code Cache", "js");
+                        if (Directory.Exists(codeCacheJs))
+                            results.Add((codeCacheJs, "*"));
+                    }
+                }
+                catch { /* skip inaccessible profile */ }
+            }
+        }
+        catch { /* ignore */ }
+
+        return results;
+    }
+
     private static List<(string Dir, string Pattern)> ResolveTargets(string id)
     {
         var userTemp = Path.GetTempPath();
         var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+
+        if (id == "browser_cache")
+        {
+            var browserTargets = new List<(string Dir, string Pattern)>();
+            browserTargets.AddRange(EnumerateChromiumCacheDirs(Path.Combine(localAppData, "Microsoft", "Edge", "User Data")));
+            browserTargets.AddRange(EnumerateChromiumCacheDirs(Path.Combine(localAppData, "Google", "Chrome", "User Data")));
+            browserTargets.AddRange(EnumerateChromiumCacheDirs(Path.Combine(localAppData, "BraveSoftware", "Brave-Browser", "User Data")));
+            return browserTargets;
+        }
 
         return id switch
         {
@@ -125,26 +182,59 @@ public sealed class CleanupService
                 (Path.Combine(winDir, "Minidump"), "*")
             ],
             "d3d_cache" => [(Path.Combine(localAppData, "D3DSCache"), "*")],
-            "browser_cache" =>
-            [
-                (Path.Combine(localAppData, "Microsoft", "Edge", "User Data", "Default", "Cache", "Cache_Data"), "*"),
-                (Path.Combine(localAppData, "Google", "Chrome", "User Data", "Default", "Cache", "Cache_Data"), "*")
-            ],
             _ => []
         };
     }
 
-    public Task ScanAsync(IEnumerable<CleanupItem> items, Action<string>? log = null)
+    private static (long SizeBytes, int ItemCount, bool QuerySucceeded) QueryRecycleBinStats()
     {
-        return Task.Run(() =>
+        try
         {
-            foreach (var item in items)
+            var info = new SHQUERYRBINFO { cbSize = Marshal.SizeOf<SHQUERYRBINFO>() };
+            if (SHQueryRecycleBin(null, ref info) == 0)
+            {
+                long size = Math.Max(0, info.i64Size);
+                int count = (int)Math.Clamp(info.i64NumItems, 0, int.MaxValue);
+                return (size, count, true);
+            }
+        }
+        catch { /* ignore */ }
+        return (0, 0, false);
+    }
+
+    private static void UpdateUiItem(CleanupItem item, long sizeBytes, int fileCount, string statusText)
+    {
+        void Apply()
+        {
+            item.SizeBytes = sizeBytes;
+            item.FileCount = fileCount;
+            item.StatusText = statusText;
+        }
+
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+            dispatcher.Invoke(Apply);
+        else
+            Apply();
+    }
+
+    public async Task ScanAsync(IEnumerable<CleanupItem> items, Action<string>? log = null)
+    {
+        // Snapshot the sequence before hopping to background thread to avoid concurrent collection modification
+        var snapshot = items.ToList();
+
+        var scanResults = await Task.Run(() =>
+        {
+            var computed = new List<(CleanupItem Item, long SizeBytes, int FileCount, string StatusText)>(snapshot.Count);
+            foreach (var item in snapshot)
             {
                 if (item.Id == "recycle_bin")
                 {
-                    item.SizeBytes = 0;
-                    item.FileCount = 0;
-                    item.StatusText = "就緒（執行時清空）";
+                    var (rbSize, rbCount, ok) = QueryRecycleBinStats();
+                    var rbStatus = !ok
+                        ? "就緒（執行時清空）"
+                        : (rbCount > 0 ? $"回收筒內含 {rbCount:N0} 個項目" : "資源回收筒目前為空");
+                    computed.Add((item, rbSize, rbCount, rbStatus));
                     continue;
                 }
 
@@ -157,12 +247,18 @@ public sealed class CleanupService
                     ScanDirectorySafe(dir, pattern, ref totalSize, ref totalCount);
                 }
 
-                item.SizeBytes = totalSize;
-                item.FileCount = totalCount;
-                item.StatusText = totalCount > 0 ? $"發現 {totalCount:N0} 個檔案" : "目前已很乾淨";
+                var status = totalCount > 0 ? $"發現 {totalCount:N0} 個檔案" : "目前已很乾淨";
+                computed.Add((item, totalSize, totalCount, status));
             }
-            log?.Invoke("完成垃圾與暫存檔空間掃描。");
+            return computed;
         });
+
+        foreach (var (item, sizeBytes, fileCount, statusText) in scanResults)
+        {
+            UpdateUiItem(item, sizeBytes, fileCount, statusText);
+        }
+
+        log?.Invoke("完成垃圾與暫存檔空間掃描。");
     }
 
     public async Task<(long FreedBytes, int DeletedFiles)> CleanAsync(
@@ -170,10 +266,11 @@ public sealed class CleanupService
         bool dryRun,
         Action<string>? log = null)
     {
+        var snapshot = selectedItems.ToList();
         long totalFreed = 0;
         int totalDeleted = 0;
 
-        foreach (var item in selectedItems)
+        foreach (var item in snapshot)
         {
             if (item.RequiresAdmin && !ProcessRunner.IsAdministrator() && !dryRun)
             {
@@ -186,14 +283,26 @@ public sealed class CleanupService
             {
                 if (dryRun)
                 {
-                    log?.Invoke("[模擬預覽] 將清空 Windows 資源回收筒。");
-                    item.StatusText = "模擬預覽完成";
+                    var (rbSize, rbCount, _) = QueryRecycleBinStats();
+                    totalFreed += rbSize;
+                    totalDeleted += rbCount;
+                    log?.Invoke($"[模擬預覽] 將清空 Windows 資源回收筒（約 {CleanupItem.FormatBytes(rbSize)}，{rbCount:N0} 個項目）。");
+                    item.StatusText = $"模擬可釋放 {CleanupItem.FormatBytes(rbSize)}";
                 }
                 else
                 {
+                    var (beforeSize, beforeCount, _) = QueryRecycleBinStats();
                     var hr = SHEmptyRecycleBin(IntPtr.Zero, null, SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND);
-                    log?.Invoke(hr == 0 ? "[完成] 已清空資源回收筒。" : "[提示] 資源回收筒已為空或部分項目無法清空。");
-                    item.StatusText = "已清空";
+                    var (afterSize, afterCount, _) = QueryRecycleBinStats();
+                    long freedRb = Math.Max(0, beforeSize - afterSize);
+                    int deletedRb = Math.Max(0, beforeCount - afterCount);
+                    totalFreed += freedRb;
+                    totalDeleted += deletedRb;
+
+                    log?.Invoke(hr == 0
+                        ? $"[完成] 已清空資源回收筒（釋放 {CleanupItem.FormatBytes(freedRb)}，清理 {deletedRb:N0} 個項目）。"
+                        : "[提示] 資源回收筒已為空或部分項目無法清空。");
+                    UpdateUiItem(item, afterSize, afterCount, afterCount == 0 ? "已清空" : $"剩餘 {afterCount:N0} 個項目");
                 }
                 continue;
             }
@@ -202,8 +311,8 @@ public sealed class CleanupService
             if (item.Id == "win_update_cache" && !dryRun && ProcessRunner.IsAdministrator())
             {
                 log?.Invoke("暫停 Windows Update 服務以釋放快取鎖定...");
-                await ProcessRunner.RunAsync("net.exe", "stop wuauserv");
-                stoppedWuauserv = true;
+                var stopRes = await ProcessRunner.RunAsync("net.exe", "stop wuauserv");
+                stoppedWuauserv = stopRes.Success;
             }
 
             try
@@ -231,9 +340,11 @@ public sealed class CleanupService
                 else
                 {
                     log?.Invoke($"[完成] {item.Title}：已釋放 {CleanupItem.FormatBytes(itemFreed)}（清理 {itemDeleted:N0} 個檔案）");
-                    item.SizeBytes = Math.Max(0, item.SizeBytes - itemFreed);
-                    item.FileCount = Math.Max(0, item.FileCount - itemDeleted);
-                    item.StatusText = $"已釋放 {CleanupItem.FormatBytes(itemFreed)}";
+                    UpdateUiItem(
+                        item,
+                        Math.Max(0, item.SizeBytes - itemFreed),
+                        Math.Max(0, item.FileCount - itemDeleted),
+                        $"已釋放 {CleanupItem.FormatBytes(itemFreed)}");
                 }
             }
             finally
@@ -253,6 +364,10 @@ public sealed class CleanupService
     {
         try
         {
+            var rootInfo = new DirectoryInfo(rootDir);
+            if ((rootInfo.Attributes & FileAttributes.ReparsePoint) != 0)
+                return;
+
             var opts = new EnumerationOptions
             {
                 IgnoreInaccessible = true,
@@ -265,6 +380,7 @@ public sealed class CleanupService
                 try
                 {
                     var fi = new FileInfo(filePath);
+                    if ((fi.Attributes & FileAttributes.ReparsePoint) != 0) continue;
                     size += fi.Length;
                     count++;
                 }
@@ -278,6 +394,10 @@ public sealed class CleanupService
     {
         try
         {
+            var rootInfo = new DirectoryInfo(rootDir);
+            if ((rootInfo.Attributes & FileAttributes.ReparsePoint) != 0)
+                return;
+
             var opts = new EnumerationOptions
             {
                 IgnoreInaccessible = true,
@@ -290,6 +410,7 @@ public sealed class CleanupService
                 try
                 {
                     var fi = new FileInfo(filePath);
+                    if ((fi.Attributes & FileAttributes.ReparsePoint) != 0) continue;
                     long len = fi.Length;
                     if (!dryRun)
                     {
@@ -302,18 +423,37 @@ public sealed class CleanupService
                 catch { /* file in use -> safely skip */ }
             }
 
+            // NEVER call Directory.Delete(subDir, true): walk bottom-up skipping ReparsePoints and remove only empty dirs
             if (!dryRun && pattern == "*")
             {
-                foreach (var subDir in Directory.EnumerateDirectories(rootDir))
-                {
-                    try
-                    {
-                        Directory.Delete(subDir, true);
-                    }
-                    catch { /* subdir has locked file -> skip */ }
-                }
+                CleanEmptySubdirectoriesBottomUp(rootDir);
             }
         }
         catch { /* ignore inaccessible dir */ }
+    }
+
+    private static void CleanEmptySubdirectoriesBottomUp(string dir)
+    {
+        try
+        {
+            foreach (var subDir in Directory.EnumerateDirectories(dir))
+            {
+                try
+                {
+                    var di = new DirectoryInfo(subDir);
+                    if ((di.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Offline)) != 0)
+                        continue;
+
+                    CleanEmptySubdirectoriesBottomUp(subDir);
+
+                    if (!Directory.EnumerateFileSystemEntries(subDir).Any())
+                    {
+                        Directory.Delete(subDir, recursive: false);
+                    }
+                }
+                catch { /* subdir has locked file or is protected -> skip */ }
+            }
+        }
+        catch { /* ignore */ }
     }
 }
