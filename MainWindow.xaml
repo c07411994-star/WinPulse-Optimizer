@@ -170,8 +170,10 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock x:Name="TxtUpdateBannerMsg" Grid.Column="0" Text="發現新版本！" FontSize="13" FontWeight="SemiBold" Foreground="#E0F2FE" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,12,0" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button Content="前往下載新版" Style="{StaticResource PrimaryButton}" Padding="12,5" FontSize="12" Margin="0,0,8,0" Click="BtnOpenReleasePage_Click"/>
-                                    <Button Content="暫時忽略" Style="{StaticResource SecondaryButton}" Padding="10,5" FontSize="12" Click="BtnDismissUpdateBanner_Click"/>
+                                    <Button x:Name="BtnSelfUpdate" Content="一鍵立即更新" Style="{StaticResource PrimaryButton}" Padding="12,5" FontSize="12" Margin="0,0,8,0" Click="BtnSelfUpdate_Click"/>
+                                    <Button x:Name="BtnCancelSelfUpdate" Content="取消更新" Style="{StaticResource DangerButton}" Padding="10,5" FontSize="12" Margin="0,0,8,0" Visibility="Collapsed" Click="BtnCancelSelfUpdate_Click"/>
+                                    <Button x:Name="BtnOpenReleasePage" Content="前往下載頁" Style="{StaticResource SecondaryButton}" Padding="10,5" FontSize="12" Margin="0,0,8,0" Click="BtnOpenReleasePage_Click"/>
+                                    <Button x:Name="BtnDismissUpdateBanner" Content="暫時忽略" Style="{StaticResource SecondaryButton}" Padding="10,5" FontSize="12" Click="BtnDismissUpdateBanner_Click"/>
                                 </StackPanel>
                             </Grid>
                         </Border>

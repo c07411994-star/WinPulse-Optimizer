@@ -85,6 +85,7 @@ public partial class MainWindow : Window
     private MiniMonitorWindow? _miniMonitor;
     private TrayIconService? _trayService;
     private CancellationTokenSource? _wingetCts;
+    private CancellationTokenSource? _updateCts;
     private AppSettings _settings = new();
     private bool _isInitializingSettings = true;
     private bool _isCoreInitialized;
@@ -95,6 +96,8 @@ public partial class MainWindow : Window
     private bool _uninstallSortDescending;
     private bool _trayTrimRunning;
     private string? _latestReleaseUrl;
+    private UpdateCheckResult? _latestUpdateResult;
+    private bool _justUpdated;
     private List<InstalledSoftwareItem> _allInstalledSoftware = [];
     private readonly ObservableCollection<InstalledSoftwareItem> _filteredInstalledSoftware = [];
     private DateTime _lastAutoRamReleaseUtc = DateTime.MinValue;
@@ -122,10 +125,11 @@ public partial class MainWindow : Window
     private string _activePowerPlan = "偵測中...";
     private string? _recommendedDnsPresetKey;
 
-    public MainWindow(bool startMinimized = false)
+    public MainWindow(bool startMinimized = false, bool justUpdated = false)
     {
         InitializeComponent();
         WindowChromeHelper.EnableDarkTitleBar(this);
+        _justUpdated = justUpdated;
 
         // 動態版本標記同步
         Title = $"WinPulse v{UpdateCheckService.CurrentVersionText} — Windows 一鍵系統優化工具";
@@ -159,6 +163,7 @@ public partial class MainWindow : Window
 
         try { _appCts.Cancel(); } catch { /* ignore */ }
         try { _wingetCts?.Cancel(); } catch { /* ignore */ }
+        try { _updateCts?.Cancel(); } catch { /* ignore */ }
 
         try { _miniMonitor?.ForceClose(); } catch { /* ignore */ }
         _miniMonitor = null;
@@ -168,6 +173,9 @@ public partial class MainWindow : Window
 
         try { _wingetCts?.Dispose(); } catch { /* ignore */ }
         _wingetCts = null;
+
+        try { _updateCts?.Dispose(); } catch { /* ignore */ }
+        _updateCts = null;
 
         try { _appCts.Dispose(); } catch { /* ignore */ }
     }
@@ -248,6 +256,11 @@ public partial class MainWindow : Window
                 AppendLog("[提示] 目前以一般權限執行：瀏覽與掃描不受影響；如需執行全系統優化、WinSxS 清理、磁碟最佳化或 DNS 切換，請點左下角「提權」。");
 
             await RefreshEverythingAsync();
+            if (_justUpdated)
+            {
+                AppendLog($"[自動更新] 已順利更新並重啟至 WinPulse v{UpdateCheckService.CurrentVersionText}！");
+                SetStatusOnly($"已成功自動更新至 WinPulse v{UpdateCheckService.CurrentVersionText}！");
+            }
             StartLiveMonitorLoop();
 
             if (_settings.ShowMiniMonitor)
@@ -275,13 +288,7 @@ public partial class MainWindow : Window
             if (result.Success && result.HasUpdate)
             {
                 if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
-                _ = Dispatcher.BeginInvoke(() =>
-                {
-                    _latestReleaseUrl = result.ReleaseUrl;
-                    TxtUpdateBannerMsg.Text = $"發現 WinPulse 新版本 v{result.LatestVersion}（目前 v{result.CurrentVersion}），建議下載新版攜帶包。";
-                    UpdateBanner.Visibility = Visibility.Visible;
-                    AppendLog($"[自動檢查更新] 發現新版本 v{result.LatestVersion}：{result.ReleaseUrl}");
-                });
+                _ = Dispatcher.BeginInvoke(() => ShowUpdateBanner(result));
             }
         }
         catch (OperationCanceledException) { /* shutting down */ }
@@ -302,6 +309,135 @@ public partial class MainWindow : Window
             using var _ = Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
         }
         catch { /* ignore */ }
+    }
+
+    private void ShowUpdateBanner(UpdateCheckResult result)
+    {
+        _latestUpdateResult = result;
+        _latestReleaseUrl = result.ReleaseUrl;
+        TxtUpdateBannerMsg.Text = result.CanSelfUpdate
+            ? $"發現 WinPulse 新版本 v{result.LatestVersion}（目前 v{result.CurrentVersion}，{result.EditionLabel} {result.FormattedSize}），可直接一鍵更新重啟。"
+            : $"發現 WinPulse 新版本 v{result.LatestVersion}（目前 v{result.CurrentVersion}），建議前往 GitHub 下載新版攜帶包。";
+        BtnSelfUpdate.Visibility = result.CanSelfUpdate ? Visibility.Visible : Visibility.Collapsed;
+        BtnSelfUpdate.IsEnabled = true;
+        BtnCancelSelfUpdate.Visibility = Visibility.Collapsed;
+        UpdateBanner.Visibility = Visibility.Visible;
+        AppendLog($"[自動檢查更新] 發現新版本 v{result.LatestVersion}：{result.ReleaseUrl}");
+    }
+
+    private async void BtnSelfUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (_latestUpdateResult is null || !_latestUpdateResult.CanSelfUpdate)
+        {
+            OpenSafeHttpsUrl(_latestReleaseUrl);
+            return;
+        }
+        await StartSelfUpdateAsync(_latestUpdateResult);
+    }
+
+    private void BtnCancelSelfUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        try { _updateCts?.Cancel(); } catch { /* ignore */ }
+    }
+
+    private async Task StartSelfUpdateAsync(UpdateCheckResult update)
+    {
+        if (_isBusy)
+        {
+            SetStatusOnly("目前有作業正在執行，請稍候完成後再進行更新。");
+            return;
+        }
+
+        var shaNote = !string.IsNullOrWhiteSpace(update.ChecksumsUrl)
+            ? "（含 SHA-256 數位指紋校驗）"
+            : "（含檔案完整性驗證）";
+
+        var confirm = MessageBox.Show(
+            $"確定要將 WinPulse 從 v{update.CurrentVersion} 自動更新至 v{update.LatestVersion} 嗎？\n\n" +
+            $"版本套件：{update.EditionLabel}（約 {update.FormattedSize}）\n" +
+            $"安全校驗：下載至目前程式目錄內{shaNote}\n" +
+            $"資料保留：個人設定、備份快照與攜帶版標記皆會完整保留，更新完成後將自動重啟。",
+            "一鍵自動更新 WinPulse",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes || _isBusy || _isExplicitExit) return;
+
+        _updateCts?.Dispose();
+        _updateCts = CancellationTokenSource.CreateLinkedTokenSource(_appCts.Token);
+        var ct = _updateCts.Token;
+
+        SetBusy(true, $"準備下載 WinPulse v{update.LatestVersion}...", indeterminate: false);
+        BtnSelfUpdate.IsEnabled = false;
+        BtnCancelSelfUpdate.Visibility = Visibility.Visible;
+        BtnOpenReleasePage.IsEnabled = false;
+        BtnDismissUpdateBanner.IsEnabled = false;
+
+        StagedUpdateResult? staged = null;
+        string finalSummary = "更新流程已結束";
+        bool handoffLaunched = false;
+
+        try
+        {
+            staged = await UpdateCheckService.DownloadAndStageUpdateAsync(
+                update,
+                progress: (pct, status) => ReportProgress(pct, status),
+                log: AppendLog,
+                ct: ct);
+
+            if (staged.Success)
+            {
+                finalSummary = $"v{update.LatestVersion} 驗證完成，正在套用並重啟...";
+                AppendLog($"[自動更新] 準備切換至新版 v{update.LatestVersion}（SHA-256 校驗：{(staged.Sha256Verified ? "通過" : "略過")}）...");
+
+                if (Application.Current is App app)
+                    app.ReleaseSingleInstanceForRelaunch();
+
+                if (UpdateCheckService.LaunchUpdateHandoff(staged, AppendLog))
+                {
+                    handoffLaunched = true;
+                    ExitApplicationCompletely();
+                    return;
+                }
+
+                finalSummary = "無法啟動新版替換程序，請改用瀏覽器下載";
+            }
+            else
+            {
+                finalSummary = "自動更新未完成，請檢視詳細紀錄或改用網頁下載";
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            AppendLog("[自動更新] 使用者已取消下載更新。");
+            finalSummary = "已取消自動更新";
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[自動更新異常] {ex.Message}");
+            finalSummary = "自動更新發生異常";
+        }
+        finally
+        {
+            if (!handoffLaunched)
+            {
+                BtnSelfUpdate.IsEnabled = true;
+                BtnCancelSelfUpdate.Visibility = Visibility.Collapsed;
+                BtnOpenReleasePage.IsEnabled = true;
+                BtnDismissUpdateBanner.IsEnabled = true;
+                SetBusy(false, finalSummary);
+            }
+        }
+
+        if (!handoffLaunched && staged is not null && !staged.Success && !_isExplicitExit)
+        {
+            var fallback = MessageBox.Show(
+                $"自動更新失敗：\n{staged.Message}\n\n是否改為開啟 GitHub 下載頁面手動更新？",
+                "自動更新未完成",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (fallback == MessageBoxResult.Yes)
+                OpenSafeHttpsUrl(update.ReleaseUrl);
+        }
     }
 
     private void BtnOpenReleasePage_Click(object sender, RoutedEventArgs e) =>
@@ -417,9 +553,30 @@ public partial class MainWindow : Window
 
         if (result.Success && result.HasUpdate)
         {
-            var go = MessageBox.Show(result.Message, "發現新版本", MessageBoxButton.YesNo, MessageBoxImage.Information);
-            if (go == MessageBoxResult.Yes)
-                OpenSafeHttpsUrl(result.ReleaseUrl);
+            ShowUpdateBanner(result);
+
+            if (result.CanSelfUpdate)
+            {
+                var choice = MessageBox.Show(
+                    $"發現新版本 v{result.LatestVersion}（目前為 v{result.CurrentVersion}）！\n\n" +
+                    $"• 按「是」：直接一鍵下載（{result.EditionLabel}，約 {result.FormattedSize}）、驗證並自動更新重啟\n" +
+                    $"• 按「否」：開啟 GitHub 下載頁面手動下載\n" +
+                    $"• 按「取消」：稍後再說",
+                    "發現新版本",
+                    MessageBoxButton.YesNoCancel,
+                    MessageBoxImage.Information);
+
+                if (choice == MessageBoxResult.Yes)
+                    await StartSelfUpdateAsync(result);
+                else if (choice == MessageBoxResult.No)
+                    OpenSafeHttpsUrl(result.ReleaseUrl);
+            }
+            else
+            {
+                var go = MessageBox.Show(result.Message, "發現新版本", MessageBoxButton.YesNo, MessageBoxImage.Information);
+                if (go == MessageBoxResult.Yes)
+                    OpenSafeHttpsUrl(result.ReleaseUrl);
+            }
         }
         else
         {
