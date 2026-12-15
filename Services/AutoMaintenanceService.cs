@@ -356,6 +356,31 @@ try {{
         return false;
     }
 
+    /// <summary>
+    /// 攜帶版落地安裝至本機後，若系統已註冊 WinPulse 自動維護排程，同步更新其執行檔路徑並移除 --portable 參數。
+    /// </summary>
+    public static async Task<bool> UpdateTaskTargetExeAsync(string newExePath, Action<string>? log = null)
+    {
+        if (string.IsNullOrWhiteSpace(newExePath) || !File.Exists(newExePath))
+            return false;
+
+        string psExe = newExePath.Replace("'", "''");
+        string psWorkDir = (Path.GetDirectoryName(newExePath) ?? "").Replace("'", "''");
+
+        var ps = $@"
+try {{
+    $t = Get-ScheduledTask -TaskName '{TaskName}' -ErrorAction Stop
+    $action = New-ScheduledTaskAction -Execute '{psExe}' -Argument '--run-maintenance' -WorkingDirectory '{psWorkDir}'
+    Set-ScheduledTask -TaskName '{TaskName}' -Action $action -ErrorAction Stop | Out-Null
+    Write-Output 'UPDATED_OK'
+}} catch {{
+    Write-Output 'NOT_UPDATED'
+}}";
+
+        var res = await ProcessRunner.RunPowerShellAsync(ps, log).ConfigureAwait(false);
+        return res.Success && res.StdOut.Contains("UPDATED_OK", StringComparison.Ordinal);
+    }
+
     public async Task<bool> RunNowAsync(bool dryRun, Action<string>? log = null)
     {
         if (!File.Exists(ConfigPath))

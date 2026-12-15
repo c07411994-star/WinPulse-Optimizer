@@ -61,16 +61,34 @@ public partial class App : Application
             return;
         }
 
+        if (e.Args.Any(a => a.Equals(LocalInstallService.UninstallArg, StringComparison.OrdinalIgnoreCase)))
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            int exitCode = 1;
+            try
+            {
+                exitCode = LocalInstallService.RunUninstaller(e.Args);
+            }
+            catch (Exception ex)
+            {
+                LogFatalException("LocalUninstaller", ex);
+            }
+
+            Shutdown(exitCode);
+            return;
+        }
+
         bool isElevatedRestart = e.Args.Any(a => a.Equals("--elevated", StringComparison.OrdinalIgnoreCase));
         bool isPostUpdateCleanup = e.Args.Any(a => a.Equals(UpdateCheckService.PostUpdateCleanupArg, StringComparison.OrdinalIgnoreCase));
+        bool isInstalledLocal = e.Args.Any(a => a.Equals(LocalInstallService.InstalledLocalArg, StringComparison.OrdinalIgnoreCase));
         bool startMinimized = e.Args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
 
         bool acquired = false;
         try
         {
             _instanceMutex = CreateSingleInstanceMutex();
-            // 若為 UAC 提權或自動更新後重啟，最多等待 3 秒讓原本行程完成關閉釋放鎖
-            acquired = _instanceMutex.WaitOne((isElevatedRestart || isPostUpdateCleanup) ? TimeSpan.FromSeconds(3) : TimeSpan.Zero, false);
+            // 若為 UAC 提權、自動更新或本機落地安裝後重啟，最多等待 3 秒讓原本行程完成關閉釋放鎖
+            acquired = _instanceMutex.WaitOne((isElevatedRestart || isPostUpdateCleanup || isInstalledLocal) ? TimeSpan.FromSeconds(3) : TimeSpan.Zero, false);
         }
         catch (AbandonedMutexException)
         {
@@ -97,7 +115,7 @@ public partial class App : Application
 
         UpdateCheckService.SchedulePostUpdateCleanup();
 
-        var mainWindow = new MainWindow(startMinimized, isPostUpdateCleanup);
+        var mainWindow = new MainWindow(startMinimized, isPostUpdateCleanup, isInstalledLocal);
         MainWindow = mainWindow;
 
         var wakeEvent = _wakeEvent;

@@ -44,7 +44,7 @@ public sealed record StagedUpdateResult(
 
 public static class UpdateCheckService
 {
-    public const string CurrentVersionText = "2.8.0";
+    public const string CurrentVersionText = "2.9.0";
     public const string LightAssetName = "WinPulse-Portable-Light-win-x64.zip";
     public const string StandaloneAssetName = "WinPulse-Portable-Standalone-win-x64.zip";
     public const string ChecksumsAssetName = "SHA256SUMS.txt";
@@ -491,6 +491,8 @@ public static class UpdateCheckService
     /// </summary>
     public static void SchedulePostUpdateCleanup()
     {
+        LocalInstallService.SyncInstalledMetadataIfPresent();
+
         var currentExe = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(currentExe)) return;
         var exeDir = Path.GetDirectoryName(currentExe);

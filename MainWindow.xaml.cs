@@ -98,6 +98,7 @@ public partial class MainWindow : Window
     private string? _latestReleaseUrl;
     private UpdateCheckResult? _latestUpdateResult;
     private bool _justUpdated;
+    private bool _justInstalledLocal;
     private List<InstalledSoftwareItem> _allInstalledSoftware = [];
     private readonly ObservableCollection<InstalledSoftwareItem> _filteredInstalledSoftware = [];
     private DateTime _lastAutoRamReleaseUtc = DateTime.MinValue;
@@ -125,11 +126,12 @@ public partial class MainWindow : Window
     private string _activePowerPlan = "偵測中...";
     private string? _recommendedDnsPresetKey;
 
-    public MainWindow(bool startMinimized = false, bool justUpdated = false)
+    public MainWindow(bool startMinimized = false, bool justUpdated = false, bool justInstalledLocal = false)
     {
         InitializeComponent();
         WindowChromeHelper.EnableDarkTitleBar(this);
         _justUpdated = justUpdated;
+        _justInstalledLocal = justInstalledLocal;
 
         // 動態版本標記同步
         Title = $"WinPulse v{UpdateCheckService.CurrentVersionText} — Windows 一鍵系統優化工具";
@@ -242,6 +244,7 @@ public partial class MainWindow : Window
         {
             UpdateAdminBadge();
             PortableBadge.Visibility = AppPaths.IsPortableMode ? Visibility.Visible : Visibility.Collapsed;
+            UpdateDeployModeUi();
             InitDataCollections();
             PopulateLargeFileDriveScopes();
             ApplySavedSettingsToUi();
@@ -260,6 +263,11 @@ public partial class MainWindow : Window
             {
                 AppendLog($"[自動更新] 已順利更新並重啟至 WinPulse v{UpdateCheckService.CurrentVersionText}！");
                 SetStatusOnly($"已成功自動更新至 WinPulse v{UpdateCheckService.CurrentVersionText}！");
+            }
+            else if (_justInstalledLocal)
+            {
+                AppendLog($"[落地安裝] WinPulse 已成功落地安裝並切換為本機版（資料目錄：{AppPaths.DataRoot}）。");
+                SetStatusOnly($"已成功落地安裝為本機版！資料目錄：{AppPaths.DataRoot}");
             }
             StartLiveMonitorLoop();
 
@@ -445,6 +453,167 @@ public partial class MainWindow : Window
 
     private void BtnDismissUpdateBanner_Click(object sender, RoutedEventArgs e) =>
         UpdateBanner.Visibility = Visibility.Collapsed;
+
+    private void UpdateDeployModeUi()
+    {
+        var status = LocalInstallService.GetStatus();
+        if (status.IsRunningFromInstalledLocation)
+        {
+            TxtDeployModeDesc.Text = $"目前：本機已安裝版（{status.InstalledDirectory}）";
+            BtnInstallToLocal.Visibility = Visibility.Collapsed;
+            BtnOpenInstallDir.Visibility = Visibility.Visible;
+            BtnUninstallLocal.Visibility = Visibility.Visible;
+        }
+        else if (AppPaths.IsPortableMode)
+        {
+            TxtDeployModeDesc.Text = status.IsInstalledEntryPresent
+                ? $"目前：攜帶版（本機另已安裝於 {status.InstalledDirectory}）"
+                : $"目前：攜帶版模式（資料存於 {AppPaths.DataRoot}）";
+            BtnInstallToLocal.Content = status.IsInstalledEntryPresent ? "更新本機安裝" : "安裝至本機";
+            BtnInstallToLocal.Visibility = Visibility.Visible;
+            BtnOpenInstallDir.Visibility = status.IsInstalledEntryPresent ? Visibility.Visible : Visibility.Collapsed;
+            BtnUninstallLocal.Visibility = status.IsInstalledEntryPresent ? Visibility.Visible : Visibility.Collapsed;
+        }
+        else
+        {
+            TxtDeployModeDesc.Text = status.IsInstalledEntryPresent
+                ? $"目前：本機免安裝模式（已註冊本機版於 {status.InstalledDirectory}）"
+                : $"目前：本機免安裝模式（資料存於 {AppPaths.DataRoot}）";
+            BtnInstallToLocal.Content = status.IsInstalledEntryPresent ? "重新安裝至本機" : "安裝至本機";
+            BtnInstallToLocal.Visibility = Visibility.Visible;
+            BtnOpenInstallDir.Visibility = status.IsInstalledEntryPresent ? Visibility.Visible : Visibility.Collapsed;
+            BtnUninstallLocal.Visibility = status.IsInstalledEntryPresent ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    private async void PortableBadge_Click(object sender, MouseButtonEventArgs e) =>
+        await RunLocalInstallFlowAsync();
+
+    private async void BtnInstallToLocal_Click(object sender, RoutedEventArgs e) =>
+        await RunLocalInstallFlowAsync();
+
+    private async Task RunLocalInstallFlowAsync()
+    {
+        if (_isBusy)
+        {
+            SetStatusOnly("目前有作業正在執行，請稍候完成後再進行本機安裝。");
+            return;
+        }
+
+        var dialog = new InstallLocalWindow { Owner = this };
+        if (dialog.ShowDialog() != true || dialog.SelectedOptions is null)
+            return;
+
+        if (_isBusy || _isExplicitExit) return;
+
+        var options = dialog.SelectedOptions;
+        LocalInstallResult? result = null;
+        bool relaunched = false;
+
+        SetBusy(true, "正在將 WinPulse 落地安裝至本機目錄...", indeterminate: true);
+        try
+        {
+            result = await LocalInstallService.InstallToLocalAsync(options, AppendLog);
+            if (result.Success)
+            {
+                UpdateDeployModeUi();
+                if (result.RequiresRelaunch && !string.IsNullOrWhiteSpace(result.InstalledExePath))
+                {
+                    if (Application.Current is App app)
+                        app.ReleaseSingleInstanceForRelaunch();
+
+                    if (LocalInstallService.LaunchInstalledLocal(result.InstalledExePath, AppendLog))
+                    {
+                        relaunched = true;
+                        ExitApplicationCompletely();
+                        return;
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[落地安裝異常] {ex.Message}");
+            result = new LocalInstallResult(false, "", ex.Message, false);
+        }
+        finally
+        {
+            if (!relaunched)
+            {
+                SetBusy(false, result?.Success == true ? "本機落地安裝已完成" : "本機落地安裝未完成");
+            }
+        }
+
+        if (!relaunched && result is not null && !_isExplicitExit)
+        {
+            MessageBox.Show(
+                result.Message,
+                result.Success ? "落地安裝完成" : "落地安裝失敗",
+                MessageBoxButton.OK,
+                result.Success ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        }
+    }
+
+    private void BtnOpenInstallDir_Click(object sender, RoutedEventArgs e)
+    {
+        var status = LocalInstallService.GetStatus();
+        if (string.IsNullOrWhiteSpace(status.InstalledDirectory) || !Directory.Exists(status.InstalledDirectory))
+        {
+            SetStatusOnly("找不到本機安裝目錄。");
+            return;
+        }
+
+        try
+        {
+            using var _ = Process.Start(new ProcessStartInfo("explorer.exe", $"\"{status.InstalledDirectory}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[開啟安裝目錄失敗] {ex.Message}");
+        }
+    }
+
+    private void BtnUninstallLocal_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isBusy)
+        {
+            SetStatusOnly("目前有作業正在執行，請稍候完成後再執行解除安裝。");
+            return;
+        }
+
+        var status = LocalInstallService.GetStatus();
+        var uninstallerExe = !string.IsNullOrWhiteSpace(status.InstalledExePath) && File.Exists(status.InstalledExePath)
+            ? status.InstalledExePath
+            : Environment.ProcessPath;
+
+        if (string.IsNullOrWhiteSpace(uninstallerExe) || !File.Exists(uninstallerExe))
+        {
+            SetStatusOnly("找不到解除安裝執行檔。");
+            return;
+        }
+
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = uninstallerExe,
+                WorkingDirectory = Path.GetDirectoryName(uninstallerExe) ?? AppContext.BaseDirectory,
+                UseShellExecute = false
+            };
+            psi.ArgumentList.Add(LocalInstallService.UninstallArg);
+            using var _ = Process.Start(psi);
+
+            if (status.IsRunningFromInstalledLocation)
+            {
+                ExitApplicationCompletely();
+            }
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[啟動解除安裝失敗] {ex.Message}");
+            MessageBox.Show($"無法啟動解除安裝程序：{ex.Message}", "解除安裝失敗", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
 
     private void BtnDisableDryRun_Click(object sender, RoutedEventArgs e) =>
         ChkDryRun.IsChecked = false;
