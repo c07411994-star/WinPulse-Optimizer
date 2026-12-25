@@ -108,9 +108,10 @@ public sealed class AutoMaintenanceService
             try
             {
                 var (freedBytes, deletedFiles) = await Task.Run(() =>
-                    SafeFileCleaner.Clean(Path.GetTempPath(), "*", SafeFileCleaner.DefaultProtectedDirectories));
+                    SafeFileCleaner.Clean(
+                        Path.GetTempPath(), "*", SafeFileCleaner.DefaultProtectedDirectories, SafeFileCleaner.RecentTempCutoffUtc));
 
-                WriteLog($"[暫存清理] 已安全清理 {deletedFiles:N0} 個暫存檔，釋放約 {CleanupItem.FormatBytes(freedBytes)}（自動略過符號連結與使用中檔案）。");
+                WriteLog($"[暫存清理] 已安全清理 {deletedFiles:N0} 個暫存檔，釋放約 {CleanupItem.FormatBytes(freedBytes)}（保留 24 小時內的檔案，並略過符號連結與使用中檔案）。");
             }
             catch (Exception ex)
             {

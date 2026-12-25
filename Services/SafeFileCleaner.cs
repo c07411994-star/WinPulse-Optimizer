@@ -24,26 +24,38 @@ public static class SafeFileCleaner
     private static readonly StringComparison PathComparison =
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
+    /// <summary>
+    /// 清理暫存目錄時保留 24 小時內建立或修改的項目：安裝程式與編輯中的文件常把工作檔放在這裡，
+    /// 而且不一定會鎖定檔案，只略過使用中的檔案並不夠。
+    /// </summary>
+    public static DateTime RecentTempCutoffUtc => DateTime.UtcNow.AddHours(-24);
+
     private readonly record struct Entry(string FullPath, long Length, FileAttributes Attributes);
 
-    public static (long Bytes, int Files) Scan(string rootDir, string pattern, IReadOnlyList<string> protectedDirs)
+    public static (long Bytes, int Files) Scan(
+        string rootDir, string pattern, IReadOnlyList<string> protectedDirs,
+        DateTime? keepSinceUtc = null, CancellationToken ct = default)
     {
         long bytes = 0;
         int files = 0;
         try
         {
             if (!TryNormalizeRoot(rootDir, out var root)) return (0, 0);
-            foreach (var entry in Enumerate(root, pattern, EffectiveProtectedDirs(root, protectedDirs)))
+            foreach (var entry in Enumerate(root, pattern, EffectiveProtectedDirs(root, protectedDirs), keepSinceUtc))
             {
+                if (ct.IsCancellationRequested) break;
                 bytes += entry.Length;
                 files++;
             }
         }
         catch { /* 目錄於掃描途中消失或無法存取 */ }
+        ct.ThrowIfCancellationRequested();
         return (bytes, files);
     }
 
-    public static (long Bytes, int Files) Clean(string rootDir, string pattern, IReadOnlyList<string> protectedDirs)
+    public static (long Bytes, int Files) Clean(
+        string rootDir, string pattern, IReadOnlyList<string> protectedDirs,
+        DateTime? keepSinceUtc = null)
     {
         long bytes = 0;
         int files = 0;
@@ -52,7 +64,7 @@ public static class SafeFileCleaner
             if (!TryNormalizeRoot(rootDir, out var root)) return (0, 0);
             var skip = EffectiveProtectedDirs(root, protectedDirs);
 
-            foreach (var entry in Enumerate(root, pattern, skip))
+            foreach (var entry in Enumerate(root, pattern, skip, keepSinceUtc))
             {
                 try
                 {
@@ -67,7 +79,7 @@ public static class SafeFileCleaner
 
             // 絕不使用遞迴刪除：由下往上僅移除真正的空目錄
             if (pattern == "*")
-                RemoveEmptySubdirectories(root, skip);
+                RemoveEmptySubdirectories(root, skip, keepSinceUtc);
         }
         catch { /* 目錄於清理途中消失或無法存取 */ }
         return (bytes, files);
@@ -102,7 +114,8 @@ public static class SafeFileCleaner
         return false;
     }
 
-    private static FileSystemEnumerable<Entry> Enumerate(string root, string pattern, List<string> protectedDirs)
+    private static FileSystemEnumerable<Entry> Enumerate(
+        string root, string pattern, List<string> protectedDirs, DateTime? keepSinceUtc)
     {
         var options = new EnumerationOptions
         {
@@ -118,13 +131,17 @@ public static class SafeFileCleaner
             options)
         {
             ShouldIncludePredicate = (ref FileSystemEntry e) =>
-                !e.IsDirectory && FileSystemName.MatchesSimpleExpression(pattern, e.FileName),
+                !e.IsDirectory
+                && FileSystemName.MatchesSimpleExpression(pattern, e.FileName)
+                // 解壓出的檔案會保留舊的修改時間，所以建立時間也要看
+                && (keepSinceUtc is not { } since
+                    || (e.LastWriteTimeUtc.UtcDateTime < since && e.CreationTimeUtc.UtcDateTime < since)),
             ShouldRecursePredicate = (ref FileSystemEntry e) =>
                 protectedDirs.Count == 0 || !IsProtected(e.ToFullPath(), protectedDirs)
         };
     }
 
-    private static void RemoveEmptySubdirectories(string dir, List<string> protectedDirs)
+    private static void RemoveEmptySubdirectories(string dir, List<string> protectedDirs, DateTime? keepSinceUtc)
     {
         try
         {
@@ -136,7 +153,9 @@ public static class SafeFileCleaner
                     if ((File.GetAttributes(subDir) & (FileAttributes.ReparsePoint | FileAttributes.Offline)) != 0)
                         continue;
 
-                    RemoveEmptySubdirectories(subDir, protectedDirs);
+                    RemoveEmptySubdirectories(subDir, protectedDirs, keepSinceUtc);
+                    // 只看建立時間：刪除目錄內的檔案會更新目錄的修改時間
+                    if (keepSinceUtc is { } since && Directory.GetCreationTimeUtc(subDir) >= since) continue;
                     if (!Directory.EnumerateFileSystemEntries(subDir).Any())
                         Directory.Delete(subDir, recursive: false);
                 }

@@ -16,7 +16,9 @@
     <Compile Include="..\..\Services\AutoMaintenanceService.cs" Link="Linked\AutoMaintenanceService.cs" />
     <Compile Include="..\..\Services\BackupService.cs" Link="Linked\BackupService.cs" />
     <Compile Include="..\..\Services\DnsSettings.cs" Link="Linked\DnsSettings.cs" />
+    <Compile Include="..\..\Services\DuplicateAndEmptyCleanerService.cs" Link="Linked\DuplicateAndEmptyCleanerService.cs" />
     <Compile Include="..\..\Services\FileReplacer.cs" Link="Linked\FileReplacer.cs" />
+    <Compile Include="..\..\Services\LargeFileScannerService.cs" Link="Linked\LargeFileScannerService.cs" />
     <Compile Include="..\..\Services\NetworkRepairService.cs" Link="Linked\NetworkRepairService.cs" />
     <Compile Include="..\..\Services\PowerShellScript.cs" Link="Linked\PowerShellScript.cs" />
     <Compile Include="..\..\Services\ProcessRunner.cs" Link="Linked\ProcessRunner.cs" />

@@ -1610,7 +1610,7 @@
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
                                                 <TextBlock Grid.Column="0" Text="清理使用者暫存檔" FontSize="13.5" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                                <Border Grid.Column="1" Style="{StaticResource InfoTipBadge}" ToolTip="安全清理使用者 Temp 中的過期暫存垃圾（自動略過符號連結與使用中檔案）。">
+                                                <Border Grid.Column="1" Style="{StaticResource InfoTipBadge}" ToolTip="清理使用者 Temp 中超過 24 小時的暫存檔（自動略過符號連結與使用中檔案）。">
                                                     <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                 </Border>
                                             </Grid>
@@ -1663,6 +1663,7 @@
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
 
                             <Border x:Name="StatusPillBorder" Grid.Column="0" Background="#182234" BorderBrush="#475569" BorderThickness="1" CornerRadius="12" Padding="10,3" VerticalAlignment="Center" Margin="0,0,12,0">
@@ -1678,8 +1679,18 @@
                                        TextTrimming="CharacterEllipsis"
                                        ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
 
-                            <Button x:Name="BtnToggleDetails"
+                            <Button x:Name="BtnCancelScan"
                                     Grid.Column="2"
+                                    Content="取消掃描"
+                                    Style="{StaticResource DangerButton}"
+                                    Padding="12,5"
+                                    FontSize="12"
+                                    Margin="12,0,0,0"
+                                    Visibility="Collapsed"
+                                    Click="BtnCancelScan_Click"/>
+
+                            <Button x:Name="BtnToggleDetails"
+                                    Grid.Column="3"
                                     Content="詳細內容 ▴"
                                     Style="{StaticResource SecondaryButton}"
                                     Padding="12,5"

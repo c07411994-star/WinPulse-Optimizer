@@ -30,6 +30,8 @@ public sealed class LargeFileScannerService
                 ScanDirectoryRecursive(root, minBytes, candidates, visitedPaths, ct);
             }
 
+            ct.ThrowIfCancellationRequested();
+
             var top = candidates
                 .OrderByDescending(f => f.SizeBytes)
                 .Take(maxResults)
@@ -37,7 +39,7 @@ public sealed class LargeFileScannerService
 
             log?.Invoke($"大檔案分析完成（門檻 {CleanupItem.FormatBytes(minBytes)}）：找到 {candidates.Count:N0} 個符合檔案，顯示前 {top.Count} 大檔案。");
             return top;
-        }, ct);
+        });
     }
 
     private static List<string> ResolveRoots(string scopeKey)

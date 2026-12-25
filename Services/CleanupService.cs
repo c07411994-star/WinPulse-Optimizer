@@ -38,7 +38,7 @@ public sealed class CleanupService
             {
                 Id = "user_temp",
                 Title = "使用者暫存檔 (%TEMP%)",
-                Description = "應用程式安裝與執行期間產生的暫存垃圾檔，正在使用中的檔案會自動略過。",
+                Description = "應用程式安裝與執行期間產生的暫存垃圾檔，保留 24 小時內的檔案，使用中的檔案會自動略過。",
                 TargetPathDisplay = userTemp,
                 RequiresAdmin = false,
                 IncludeInOneClick = true,
@@ -48,7 +48,7 @@ public sealed class CleanupService
             {
                 Id = "win_temp",
                 Title = "Windows 系統暫存檔",
-                Description = "系統層級暫存檔與舊安裝殘留檔案。",
+                Description = "系統層級暫存檔與舊安裝殘留檔案，保留 24 小時內的檔案。",
                 TargetPathDisplay = Path.Combine(winDir, "Temp"),
                 RequiresAdmin = true,
                 IncludeInOneClick = true,
@@ -202,6 +202,9 @@ public sealed class CleanupService
         return (0, 0, false);
     }
 
+    private static DateTime? KeepSinceUtc(string id) =>
+        id is "user_temp" or "win_temp" ? SafeFileCleaner.RecentTempCutoffUtc : null;
+
     private static void UpdateUiItem(CleanupItem item, long sizeBytes, int fileCount, string statusText)
     {
         void Apply()
@@ -218,7 +221,8 @@ public sealed class CleanupService
             Apply();
     }
 
-    public async Task ScanAsync(IEnumerable<CleanupItem> items, Action<string>? log = null)
+    public async Task ScanAsync(
+        IEnumerable<CleanupItem> items, Action<string>? log = null, CancellationToken ct = default)
     {
         // Snapshot the sequence before hopping to background thread to avoid concurrent collection modification
         var snapshot = items.ToList();
@@ -240,15 +244,18 @@ public sealed class CleanupService
 
                 long totalSize = 0;
                 int totalCount = 0;
+                var keepSince = KeepSinceUtc(item.Id);
 
                 foreach (var (dir, pattern) in ResolveTargets(item.Id))
                 {
-                    var (bytes, files) = SafeFileCleaner.Scan(dir, pattern, SafeFileCleaner.DefaultProtectedDirectories);
+                    var (bytes, files) = SafeFileCleaner.Scan(
+                        dir, pattern, SafeFileCleaner.DefaultProtectedDirectories, keepSince, ct);
                     totalSize += bytes;
                     totalCount += files;
                 }
 
-                var status = totalCount > 0 ? $"發現 {totalCount:N0} 個檔案" : "目前已很乾淨";
+                var status = totalCount > 0 ? $"發現 {totalCount:N0} 個檔案"
+                    : keepSince is null ? "目前已很乾淨" : "沒有超過 24 小時的檔案";
                 computed.Add((item, totalSize, totalCount, status));
             }
             return computed;
@@ -323,11 +330,12 @@ public sealed class CleanupService
 
                 await Task.Run(() =>
                 {
+                    var keepSince = KeepSinceUtc(item.Id);
                     foreach (var (dir, pattern) in ResolveTargets(item.Id))
                     {
                         var (bytes, files) = dryRun
-                            ? SafeFileCleaner.Scan(dir, pattern, SafeFileCleaner.DefaultProtectedDirectories)
-                            : SafeFileCleaner.Clean(dir, pattern, SafeFileCleaner.DefaultProtectedDirectories);
+                            ? SafeFileCleaner.Scan(dir, pattern, SafeFileCleaner.DefaultProtectedDirectories, keepSince)
+                            : SafeFileCleaner.Clean(dir, pattern, SafeFileCleaner.DefaultProtectedDirectories, keepSince);
                         itemFreed += bytes;
                         itemDeleted += files;
                     }
