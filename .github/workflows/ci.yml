@@ -30,12 +30,9 @@ jobs:
             $e=$A::RootElement.FindFirst($T::Descendants,$c)
             if($e){ $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); "clicked $val" } else { "not found $val" } }
           Start-Sleep 20; "== banner"; Texts $p.Id
-          $job=Start-Job { param($id) Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-            $A=[System.Windows.Automation.AutomationElement]
-            for($i=0;$i -lt 40;$i++){ foreach($v in '6'){
-              $c=New-Object System.Windows.Automation.AndCondition((New-Object System.Windows.Automation.PropertyCondition($A::ProcessIdProperty,$id)),(New-Object System.Windows.Automation.PropertyCondition($A::AutomationIdProperty,$v)))
-              $e=$A::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$c)
-              if($e){ $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); "clicked Yes"; return } }; Start-Sleep -m 500 } } -ArgumentList $p.Id
+          $job=Start-Job { Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c,string t); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);'
+            for($i=0;$i -lt 60;$i++){ $h=[W.U]::FindWindow('#32770',$null); if($h -ne [IntPtr]::Zero){ [W.U]::PostMessage($h,0x111,[IntPtr]6,[IntPtr]::Zero); "yes sent"; return }; Start-Sleep -m 500 } }
+          Start-Sleep 3
           Click $p.Id $A::AutomationIdProperty 'BtnSelfUpdate'
           Start-Sleep 25; Receive-Job $job
           "== after"; Get-CimInstance Win32_Process -Filter "Name='WinPulseOptimizer.exe'" | % { "$($_.ProcessId) $($_.CommandLine)" }
