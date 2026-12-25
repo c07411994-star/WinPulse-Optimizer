@@ -26,11 +26,4 @@ jobs:
       - name: Run tests
         env:
           WINPULSE_SYSTEM_TESTS: '1' # 實際變更排程、登錄檔與虛擬網卡，僅限拋棄式 runner
-        run: dotnet test tests/WinPulseOptimizer.Tests -c Release --filter Dns_Presets --blame --logger "console;verbosity=detailed"
-
-      - name: Diagnostics
-        if: failure()
-        run: |
-          Get-Content $env:TEMP\dns-diag.log -ErrorAction SilentlyContinue
-          ipconfig /all
-          Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-3)} -ErrorAction SilentlyContinue | Where-Object { $_.LevelDisplayName -eq 'Error' } | Format-List TimeCreated, ProviderName, Message
+        run: dotnet test tests/WinPulseOptimizer.Tests -c Release --blame --logger "console;verbosity=detailed"
