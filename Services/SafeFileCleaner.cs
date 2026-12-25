@@ -8,6 +8,19 @@ namespace WinPulseOptimizer.Services;
 /// </summary>
 public static class SafeFileCleaner
 {
+    /// <summary>
+    /// 清理暫存目錄時一律保留的目錄：
+    /// 程式本身（可能直接從 %TEMP% 內解壓執行）、資料目錄（無法寫入 LocalAppData 時會退回 %TEMP%，內含還原快照），
+    /// 以及 .NET 單一檔案程式解壓原生 DLL 的 %TEMP%\.net（刪除尚未載入的 DLL 會使執行中的程式當掉，包含獨立版 WinPulse）。
+    /// </summary>
+    public static readonly string[] DefaultProtectedDirectories =
+    [
+        AppContext.BaseDirectory,
+        AppPaths.DataRoot,
+        Path.Combine(Path.GetTempPath(), ".net"),
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp", ".net")
+    ];
+
     private static readonly StringComparison PathComparison =
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 

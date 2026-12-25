@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text.RegularExpressions;
@@ -61,6 +62,12 @@ public sealed class NetworkRepairService
             ["94.140.14.14"] = ("2a10:50c0::ad1:ff", "2a10:50c0::ad2:ff")           // AdGuard
         };
 
+    private readonly DnsBackupStore _dnsBackups;
+
+    public NetworkRepairService() : this(Path.Combine(AppPaths.DataRoot, "dns_backup.json")) { }
+
+    internal NetworkRepairService(string dnsBackupPath) => _dnsBackups = new DnsBackupStore(dnsBackupPath);
+
     public List<NetworkAdapterItem> GetActiveAdapters()
     {
         var results = new List<NetworkAdapterItem>();
@@ -88,6 +95,7 @@ public sealed class NetworkRepairService
 
             results.Add(new NetworkAdapterItem
             {
+                Id = nic.Id,
                 Name = nic.Name,
                 Description = nic.Description,
                 Status = "已連線",
@@ -98,7 +106,7 @@ public sealed class NetworkRepairService
     }
 
     public async Task<bool> SetDnsPresetAsync(
-        string adapterName,
+        NetworkAdapterItem adapter,
         string presetName,
         string? primary,
         string? secondary,
@@ -112,6 +120,8 @@ public sealed class NetworkRepairService
             log?.Invoke("[略過] 變更網路介面卡 DNS 需要系統管理員權限。");
             return false;
         }
+
+        var adapterName = adapter.Name;
 
         // Auto-resolve matching IPv6 DNS for built-in presets when caller only supplies IPv4
         if (string.IsNullOrWhiteSpace(primaryV6) &&
@@ -129,59 +139,111 @@ public sealed class NetworkRepairService
             return true;
         }
 
-        var safeAdapter = adapterName.Replace("\"", "");
-        if (string.IsNullOrWhiteSpace(primary))
+        // 先備份再變更；無法備份就不變更，確保一定能還原
+        var before = DnsConfiguration.ReadStatic(adapter.Id);
+        var targetV4 = DnsConfiguration.ParseServers($"{primary},{secondary}");
+        // 指定 IPv4 卻沒有對應的 IPv6 位址時，保留原本的 IPv6 設定
+        var targetV6 = targetV4.Count > 0 && string.IsNullOrWhiteSpace(primaryV6)
+            ? before.V6
+            : DnsConfiguration.ParseServers($"{primaryV6},{secondaryV6}");
+        var target = new DnsConfiguration(targetV4, targetV6);
+
+        try
         {
-            var resV4 = await ProcessRunner.RunAsync("netsh.exe", $"interface ipv4 set dns name=\"{safeAdapter}\" source=dhcp");
-            var resV6 = await ProcessRunner.RunAsync("netsh.exe", $"interface ipv6 set dns name=\"{safeAdapter}\" source=dhcp");
-
-            if (!resV4.Success)
-            {
-                log?.Invoke($"[失敗] 恢復 IPv4 DHCP DNS 失敗：{resV4.StdErr} {resV4.StdOut}".Trim());
-                return false;
-            }
-
-            await ProcessRunner.RunAsync("ipconfig.exe", "/flushdns");
-            log?.Invoke(resV6.Success
-                ? $"[完成] 已將「{adapterName}」的 IPv4 與 IPv6 DNS 恢復為自動取得 (DHCP)。"
-                : $"[完成] 已將「{adapterName}」的 IPv4 DNS 恢復為自動取得 (DHCP)（IPv6 未啟用或無需重設）。");
-            return true;
+            _dnsBackups.RecordBeforeChange(adapter.Id, adapterName, before, target);
         }
-
-        var r1 = await ProcessRunner.RunAsync("netsh.exe", $"interface ipv4 set dns name=\"{safeAdapter}\" static {primary} primary");
-        if (!r1.Success)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            log?.Invoke($"[失敗] 設定主要 IPv4 DNS ({primary}) 失敗：{r1.StdErr} {r1.StdOut}".Trim());
+            log?.Invoke($"[略過] 無法備份「{adapterName}」目前的 DNS 設定，為確保可還原已取消變更：{ex.Message}");
             return false;
         }
 
-        if (!string.IsNullOrWhiteSpace(secondary))
+        var (actual, error) = await ApplyDnsAsync(adapter, before, target);
+        try
         {
-            var r2 = await ProcessRunner.RunAsync("netsh.exe", $"interface ipv4 add dns name=\"{safeAdapter}\" {secondary} index=2");
-            if (!r2.Success)
-                log?.Invoke($"[警告] 次要 IPv4 DNS ({secondary}) 設定未成功：{r2.StdErr} {r2.StdOut}".Trim());
+            _dnsBackups.UpdateLastApplied(adapter.Id, actual);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log?.Invoke($"[警告] 無法更新 DNS 備份紀錄：{ex.Message}");
         }
 
-        bool v6Applied = false;
-        if (!string.IsNullOrWhiteSpace(primaryV6))
+        if (!actual.V4.SequenceEqual(target.V4))
         {
-            var r1v6 = await ProcessRunner.RunAsync("netsh.exe", $"interface ipv6 set dns name=\"{safeAdapter}\" static {primaryV6} primary");
-            if (r1v6.Success)
+            log?.Invoke($"[失敗] 「{adapterName}」的 DNS 未變更為 {presetName}，目前為 {actual.Describe()}。{error}".Trim());
+            return false;
+        }
+
+        log?.Invoke($"[完成] 「{adapterName}」已套用 {presetName}，並確認已生效（{actual.Describe()}）。");
+        if (!actual.V6.SequenceEqual(target.V6))
+            log?.Invoke($"[提示] IPv6 DNS 未變更，可能是此介面卡未啟用 IPv6。{error}".Trim());
+        return true;
+    }
+
+    public DnsBackupEntry? GetDnsBackup(NetworkAdapterItem adapter) => _dnsBackups.Find(adapter.Id);
+
+    /// <summary>還原為 WinPulse 變更之前的 DNS 設定。</summary>
+    public async Task<bool> RestoreOriginalDnsAsync(NetworkAdapterItem adapter, bool dryRun, Action<string>? log = null)
+    {
+        if (_dnsBackups.Find(adapter.Id) is not { } backup)
+        {
+            log?.Invoke($"[提示] 「{adapter.Name}」沒有可還原的 DNS 備份。");
+            return false;
+        }
+
+        if (dryRun)
+        {
+            log?.Invoke($"[模擬預覽] 將把「{adapter.Name}」的 DNS 還原為 {backup.Original.Describe()}");
+            return true;
+        }
+
+        if (!ProcessRunner.IsAdministrator())
+        {
+            log?.Invoke("[略過] 變更網路介面卡 DNS 需要系統管理員權限。");
+            return false;
+        }
+
+        var (actual, error) = await ApplyDnsAsync(adapter, DnsConfiguration.ReadStatic(adapter.Id), backup.Original);
+        if (!actual.SameAs(backup.Original))
+        {
+            log?.Invoke($"[失敗] 「{adapter.Name}」的 DNS 未完全還原，目前為 {actual.Describe()}；備份已保留，可再試一次。{error}".Trim());
+            return false;
+        }
+
+        try { _dnsBackups.Remove(adapter.Id); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* 保留備份不影響還原結果 */ }
+
+        log?.Invoke($"[還原] 「{adapter.Name}」的 DNS 已還原，並確認已生效（{actual.Describe()}）。");
+        return true;
+    }
+
+    private static async Task<(DnsConfiguration Actual, string Error)> ApplyDnsAsync(
+        NetworkAdapterItem adapter, DnsConfiguration before, DnsConfiguration target)
+    {
+        var errors = new List<string>();
+        if (!before.V4.SequenceEqual(target.V4)) await ApplyServersAsync("ipv4", target.V4);
+        if (!before.V6.SequenceEqual(target.V6)) await ApplyServersAsync("ipv6", target.V6);
+        await ProcessRunner.RunAsync("ipconfig.exe", "/flushdns");
+        return (DnsConfiguration.ReadStatic(adapter.Id), string.Join(" ", errors));
+
+        async Task ApplyServersAsync(string family, IReadOnlyList<string> servers)
+        {
+            var name = $"name=\"{adapter.Name.Replace("\"", "")}\"";
+            // validate=no：略過 netsh 的連線測試，否則還原暫時連不到的內部 DNS 時會失敗
+            var commands = servers.Count == 0
+                ? [$"interface {family} set dnsservers {name} source=dhcp"]
+                : servers.Select((address, i) => i == 0
+                    ? $"interface {family} set dnsservers {name} source=static address={address} register=primary validate=no"
+                    : $"interface {family} add dnsservers {name} address={address} index={i + 1} validate=no").ToList();
+
+            foreach (var command in commands)
             {
-                v6Applied = true;
-                if (!string.IsNullOrWhiteSpace(secondaryV6))
-                {
-                    var r2v6 = await ProcessRunner.RunAsync("netsh.exe", $"interface ipv6 add dns name=\"{safeAdapter}\" {secondaryV6} index=2");
-                    if (!r2v6.Success)
-                        log?.Invoke($"[警告] 次要 IPv6 DNS ({secondaryV6}) 設定未成功：{r2v6.StdErr} {r2v6.StdOut}".Trim());
-                }
+                var res = await ProcessRunner.RunAsync("netsh.exe", command);
+                if (res.Success) continue;
+                errors.Add($"{res.StdErr} {res.StdOut}".Trim());
+                return;
             }
         }
-
-        await ProcessRunner.RunAsync("ipconfig.exe", "/flushdns");
-        var v6Summary = v6Applied ? $" 與 IPv6 ({primaryV6} / {secondaryV6})" : "";
-        log?.Invoke($"[完成] 已為「{adapterName}」套用 {presetName} IPv4 ({primary} / {secondary}){v6Summary} 並清除 DNS 快取。");
-        return true;
     }
 
     public async Task FlushDnsAsync(bool dryRun, Action<string>? log = null)

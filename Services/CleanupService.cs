@@ -25,19 +25,6 @@ public sealed class CleanupService
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern int SHQueryRecycleBin(string? pszRootPath, ref SHQUERYRBINFO pSHQueryRBInfo);
 
-    /// <summary>
-    /// 清理暫存目錄時一律保留的目錄：
-    /// 程式本身（可能直接從 %TEMP% 內解壓執行）、資料目錄（無法寫入 LocalAppData 時會退回 %TEMP%，內含還原快照），
-    /// 以及 .NET 單一檔案程式解壓原生 DLL 的 %TEMP%\.net（刪除尚未載入的 DLL 會使執行中的程式當掉，包含獨立版 WinPulse）。
-    /// </summary>
-    internal static readonly string[] ProtectedDirectories =
-    [
-        AppContext.BaseDirectory,
-        AppPaths.DataRoot,
-        Path.Combine(Path.GetTempPath(), ".net"),
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp", ".net")
-    ];
-
     public List<CleanupItem> CreateDefaultItems()
     {
         var userTemp = Path.GetTempPath();
@@ -256,7 +243,7 @@ public sealed class CleanupService
 
                 foreach (var (dir, pattern) in ResolveTargets(item.Id))
                 {
-                    var (bytes, files) = SafeFileCleaner.Scan(dir, pattern, ProtectedDirectories);
+                    var (bytes, files) = SafeFileCleaner.Scan(dir, pattern, SafeFileCleaner.DefaultProtectedDirectories);
                     totalSize += bytes;
                     totalCount += files;
                 }
@@ -339,8 +326,8 @@ public sealed class CleanupService
                     foreach (var (dir, pattern) in ResolveTargets(item.Id))
                     {
                         var (bytes, files) = dryRun
-                            ? SafeFileCleaner.Scan(dir, pattern, ProtectedDirectories)
-                            : SafeFileCleaner.Clean(dir, pattern, ProtectedDirectories);
+                            ? SafeFileCleaner.Scan(dir, pattern, SafeFileCleaner.DefaultProtectedDirectories)
+                            : SafeFileCleaner.Clean(dir, pattern, SafeFileCleaner.DefaultProtectedDirectories);
                         itemFreed += bytes;
                         itemDeleted += files;
                     }

@@ -765,14 +765,14 @@ public sealed class TweakCatalog
                     }
 
                     var res = await ProcessRunner.RunAsync("powercfg.exe", "/h off");
-                    if (res.Success)
+                    if (res.Success && !IsHibernationEnabled())
                     {
                         log?.Invoke("[完成] 已停用系統休眠並移除 hiberfil.sys。");
                         applied++;
                     }
                     else
                     {
-                        log?.Invoke($"[失敗] 停用休眠失敗：{res.StdErr} {res.StdOut}".Trim());
+                        log?.Invoke($"[失敗] 停用休眠失敗（系統狀態仍為啟用）：{res.StdErr} {res.StdOut}".Trim());
                         skipped++;
                     }
                 }
@@ -827,6 +827,9 @@ public sealed class TweakCatalog
 
                     subKey.SetValue(op.ValueName, op.AppliedValue, op.ValueKind);
                 }
+
+                if (!IsTweakApplied(tweak))
+                    throw new InvalidOperationException("寫入後重新讀取的值不符，可能受群組原則或防護軟體管控。");
 
                 if (tweak.RequiresRestart) LastApplyNeedsRestart = true;
                 if (tweak.RequiresExplorerRestart) LastApplyNeedsExplorerRestart = true;
@@ -885,8 +888,9 @@ public sealed class TweakCatalog
                 else
                 {
                     var res = await ProcessRunner.RunAsync("powercfg.exe", "/h on");
-                    log?.Invoke(res.Success ? "[還原] 已重新啟用系統休眠。" : $"[失敗] 恢復休眠失敗：{res.StdErr} {res.StdOut}".Trim());
-                    if (res.Success) reverted++;
+                    bool confirmed = res.Success && IsHibernationEnabled();
+                    log?.Invoke(confirmed ? "[還原] 已重新啟用系統休眠。" : $"[失敗] 恢復休眠失敗：{res.StdErr} {res.StdOut}".Trim());
+                    if (confirmed) reverted++;
                 }
                 continue;
             }
@@ -924,6 +928,9 @@ public sealed class TweakCatalog
                         subKey.SetValue(op.ValueName, op.DefaultValue, op.ValueKind);
                     }
                 }
+
+                if (IsTweakApplied(tweak))
+                    throw new InvalidOperationException("還原後重新讀取，設定仍未改變，可能受群組原則或防護軟體管控。");
 
                 if (tweak.RequiresRestart) LastRevertNeedsRestart = true;
                 if (tweak.RequiresExplorerRestart) LastRevertNeedsExplorerRestart = true;

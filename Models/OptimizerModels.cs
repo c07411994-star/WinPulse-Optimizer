@@ -258,6 +258,7 @@ public sealed class StartupAppItem : INotifyPropertyChanged
 
 public sealed class NetworkAdapterItem
 {
+    public required string Id { get; init; }
     public required string Name { get; init; }
     public required string Description { get; init; }
     public required string CurrentDns { get; init; }
@@ -456,6 +457,10 @@ public sealed class EmptyFolderItem : INotifyPropertyChanged
 
 public sealed class AutoMaintenanceStatus
 {
+    /// <summary>是否成功查詢到排程狀態；為 false 時不可據此判斷排程不存在。</summary>
+    public bool QuerySucceeded { get; init; }
+    public bool Exists { get; init; }
+    public bool RunsElevated { get; init; }
     public bool IsEnabled { get; init; }
     public string ScheduleSummary { get; init; } = "尚未啟用";
     public string NextRunTime { get; init; } = "-";
