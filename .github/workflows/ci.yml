@@ -26,4 +26,4 @@ jobs:
       - name: Run tests
         env:
           WINPULSE_SYSTEM_TESTS: '1' # 實際變更排程、登錄檔與虛擬網卡，僅限拋棄式 runner
-        run: dotnet test tests/WinPulseOptimizer.Tests -c Release
+        run: dotnet test tests/WinPulseOptimizer.Tests -c Release --blame --logger "console;verbosity=detailed"
