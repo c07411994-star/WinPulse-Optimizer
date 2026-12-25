@@ -121,30 +121,32 @@ public class SystemTests
             .Where(n => n.OperationalStatus == OperationalStatus.Up && n.GetIPProperties().GatewayAddresses.Count == 0)
             .Select(n => n.Id).ToHashSet();
 
+        void Diag(string m) { _log.Add(m); File.AppendAllText(Path.Combine(Path.GetTempPath(), "dns-diag.log"), $"{DateTime.Now:HH:mm:ss.fff} {m}\n"); }
         using var tmp = new TempDirectory();
         var service = new NetworkRepairService(tmp.PathOf("dns_backup.json"));
         var adapter = service.GetActiveAdapters().FirstOrDefault(a => spare.Contains(a.Id));
         Assert.True(adapter is not null, "No spare network adapter available on this machine");
 
+        Diag("adapter " + adapter.DisplayLabel + " " + adapter.Description);
         var initial = DnsConfiguration.ReadStatic(adapter.Id);
         Assert.Null(service.GetDnsBackup(adapter));
 
         // 從手動指定（且連不到）的 DNS 開始
-        Assert.True(await service.SetDnsPresetAsync(adapter, "custom", "10.99.0.1", "10.99.0.2", false, _log.Add, "fd99::1"), LogText);
+        Assert.True(await service.SetDnsPresetAsync(adapter, "custom", "10.99.0.1", "10.99.0.2", false, Diag, "fd99::1"), LogText);
         var custom = DnsConfiguration.ReadStatic(adapter.Id);
         Assert.Equal(["10.99.0.1", "10.99.0.2"], custom.V4);
         Assert.Equal(["fd99::1"], custom.V6);
 
         var second = new NetworkRepairService(tmp.PathOf("second.json"));
-        Assert.True(await second.SetDnsPresetAsync(adapter, "Cloudflare", "1.1.1.1", "1.0.0.1", false, _log.Add), LogText);
-        Assert.True(await second.SetDnsPresetAsync(adapter, "DHCP", null, null, false, _log.Add), LogText);
+        Assert.True(await second.SetDnsPresetAsync(adapter, "Cloudflare", "1.1.1.1", "1.0.0.1", false, Diag), LogText);
+        Assert.True(await second.SetDnsPresetAsync(adapter, "DHCP", null, null, false, Diag), LogText);
         Assert.Empty(DnsConfiguration.ReadStatic(adapter.Id).V4);
 
-        Assert.True(await second.RestoreOriginalDnsAsync(adapter, false, _log.Add), LogText);
+        Assert.True(await second.RestoreOriginalDnsAsync(adapter, false, Diag), LogText);
         Assert.True(custom.SameAs(DnsConfiguration.ReadStatic(adapter.Id)), LogText);
         Assert.Null(second.GetDnsBackup(adapter));
 
-        Assert.True(await service.RestoreOriginalDnsAsync(adapter, false, _log.Add), LogText);
+        Assert.True(await service.RestoreOriginalDnsAsync(adapter, false, Diag), LogText);
         Assert.True(initial.SameAs(DnsConfiguration.ReadStatic(adapter.Id)), LogText);
     }
 }
