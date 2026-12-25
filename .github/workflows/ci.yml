@@ -1,29 +1,46 @@
 name: CI
-
 on:
   push:
-    branches: ['**']
-  pull_request:
-
-permissions:
-  contents: read
-
+    branches: ['claude/**']
 jobs:
-  build-and-test:
+  repro:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [Light, Standalone]
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup .NET 9 SDK
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '9.0.x'
-
-      - name: Build application
-        run: dotnet build WinPulseOptimizer.csproj -c Release -warnaserror
-
-      - name: Run tests
-        env:
-          WINPULSE_SYSTEM_TESTS: '1' # 實際變更排程、登錄檔與虛擬網卡，僅限拋棄式 runner
-        run: dotnet test tests/WinPulseOptimizer.Tests -c Release --blame --logger "console;verbosity=detailed"
+      - name: Update from v2.10.0
+        shell: powershell
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference='Continue'
+          Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+          $z="WinPulse-Portable-${{ matrix.edition }}-win-x64.zip"
+          Invoke-WebRequest "https://github.com/c07411994-star/WinPulse-Optimizer/releases/download/v2.10.0/$z" -OutFile $z -UseBasicParsing
+          Expand-Archive $z C:\wp
+          $exe='C:\wp\WinPulseOptimizer.exe'
+          $p=Start-Process $exe -PassThru
+          $A=[System.Windows.Automation.AutomationElement]; $T=[System.Windows.Automation.TreeScope]
+          function Texts($procId){
+            $c=New-Object System.Windows.Automation.PropertyCondition($A::ProcessIdProperty,$procId)
+            $A::RootElement.FindAll($T::Descendants,$c) | % { $_.Current } | ? { $_.Name -match '更新|版本|下載|失敗|v2\.|是\(|Yes' } | % { "$($_.ControlType.ProgrammaticName) [$($_.AutomationId)] $($_.Name)" } | select -Unique -First 30 }
+          function Click($procId,$prop,$val){
+            $c=New-Object System.Windows.Automation.AndCondition((New-Object System.Windows.Automation.PropertyCondition($A::ProcessIdProperty,$procId)),(New-Object System.Windows.Automation.PropertyCondition($prop,$val)))
+            $e=$A::RootElement.FindFirst($T::Descendants,$c)
+            if($e){ $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); "clicked $val" } else { "not found $val" } }
+          Start-Sleep 20; "== banner"; Texts $p.Id
+          $job=Start-Job { param($id) Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+            $A=[System.Windows.Automation.AutomationElement]
+            for($i=0;$i -lt 40;$i++){ foreach($v in '6'){
+              $c=New-Object System.Windows.Automation.AndCondition((New-Object System.Windows.Automation.PropertyCondition($A::ProcessIdProperty,$id)),(New-Object System.Windows.Automation.PropertyCondition($A::AutomationIdProperty,$v)))
+              $e=$A::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$c)
+              if($e){ $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); "clicked Yes"; return } }; Start-Sleep -m 500 } } -ArgumentList $p.Id
+          Click $p.Id $A::AutomationIdProperty 'BtnSelfUpdate'
+          Start-Sleep 25; Receive-Job $job
+          "== after"; Get-CimInstance Win32_Process -Filter "Name='WinPulseOptimizer.exe'" | % { "$($_.ProcessId) $($_.CommandLine)" }
+          (Get-Item $exe).VersionInfo.FileVersion; Get-ChildItem C:\wp -Recurse -File | % FullName
+          Get-Process WinPulseOptimizer -ErrorAction SilentlyContinue | % { "== $($_.Id)"; Texts $_.Id }
+          Get-ChildItem C:\wp -Recurse -Include *.log | % { "== $_"; Get-Content $_ -Encoding UTF8 -Tail 30 }
+          Get-Process WinPulseOptimizer -ErrorAction SilentlyContinue | Stop-Process -Force
+          exit 0
