@@ -693,6 +693,20 @@ public sealed class TweakCatalog
         }
     }
 
+    private static bool TrySaveSnapshot(BackupService backupService, BackupSnapshot snapshot, string title, Action<string>? log)
+    {
+        try
+        {
+            backupService.SaveSnapshot(snapshot);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            log?.Invoke($"[略過] 無法寫入備份快照，為確保可還原已略過「{title}」：{ex.Message}");
+            return false;
+        }
+    }
+
     public async Task<(int Applied, int Skipped)> ApplyTweaksAsync(
         IEnumerable<SystemTweak> tweaks,
         BackupService backupService,
@@ -742,11 +756,17 @@ public sealed class TweakCatalog
                 }
                 else
                 {
-                    bool prevHibernate = IsHibernationEnabled();
+                    snapshot.PreviousHibernateEnabled = IsHibernationEnabled();
+                    if (!TrySaveSnapshot(backupService, snapshot, tweak.Title, log))
+                    {
+                        snapshot.PreviousHibernateEnabled = null;
+                        skipped++;
+                        continue;
+                    }
+
                     var res = await ProcessRunner.RunAsync("powercfg.exe", "/h off");
                     if (res.Success)
                     {
-                        snapshot.PreviousHibernateEnabled = prevHibernate;
                         log?.Invoke("[完成] 已停用系統休眠並移除 hiberfil.sys。");
                         applied++;
                     }
@@ -788,11 +808,18 @@ public sealed class TweakCatalog
                     continue;
                 }
 
-                for (int i = 0; i < tweak.Operations.Count; i++)
+                // 先落盤備份再寫入登錄檔：即使中途當機或斷電，已變更的項目仍有快照可還原
+                int entriesBefore = snapshot.RegistryEntries.Count;
+                snapshot.RegistryEntries.AddRange(capturedEntries);
+                if (!TrySaveSnapshot(backupService, snapshot, tweak.Title, log))
                 {
-                    var op = tweak.Operations[i];
-                    snapshot.RegistryEntries.Add(capturedEntries[i]);
+                    snapshot.RegistryEntries.RemoveRange(entriesBefore, capturedEntries.Count);
+                    skipped++;
+                    continue;
+                }
 
+                foreach (var op in tweak.Operations)
+                {
                     using var baseKey = OpenBaseKey(op.Hive);
                     using var subKey = baseKey.CreateSubKey(op.SubKeyPath, writable: true);
                     if (subKey is null)
@@ -815,10 +842,7 @@ public sealed class TweakCatalog
         }
 
         if (!dryRun && (snapshot.RegistryEntries.Count > 0 || snapshot.PreviousHibernateEnabled.HasValue))
-        {
-            var path = backupService.SaveSnapshot(snapshot);
-            log?.Invoke($"[安全備份] 已自動儲存登錄檔備份快照：{System.IO.Path.GetFileName(path)}");
-        }
+            log?.Invoke($"[安全備份] 已自動儲存登錄檔備份快照：{System.IO.Path.GetFileName(snapshot.FilePath)}");
 
         if (!dryRun)
         {

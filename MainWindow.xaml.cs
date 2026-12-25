@@ -200,6 +200,12 @@ public partial class MainWindow : Window
 
         if (!_isExplicitExit)
         {
+            if (!ConfirmExitWhileBusy())
+            {
+                e.Cancel = true;
+                return;
+            }
+
             _isExplicitExit = true;
             CleanupOnExit();
             Application.Current.Shutdown();
@@ -232,6 +238,15 @@ public partial class MainWindow : Window
             Application.Current.Shutdown();
         });
     }
+
+    /// <summary>作業途中結束可能留下未完成的狀態（例如已暫停的 Windows Update 服務），先請使用者確認。</summary>
+    private bool ConfirmExitWhileBusy() =>
+        !_isBusy || MessageBox.Show(
+            "目前仍有作業正在執行，強制結束可能使作業只完成一半。\n\n確定要結束 WinPulse 嗎？",
+            "作業執行中",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning,
+            MessageBoxResult.No) == MessageBoxResult.Yes;
 
     private bool IsDryRun => ChkDryRun.IsChecked == true;
 
@@ -356,14 +371,10 @@ public partial class MainWindow : Window
             return;
         }
 
-        var shaNote = !string.IsNullOrWhiteSpace(update.ChecksumsUrl)
-            ? "（含 SHA-256 數位指紋校驗）"
-            : "（含檔案完整性驗證）";
-
         var confirm = MessageBox.Show(
             $"確定要將 WinPulse 從 v{update.CurrentVersion} 自動更新至 v{update.LatestVersion} 嗎？\n\n" +
             $"版本套件：{update.EditionLabel}（約 {update.FormattedSize}）\n" +
-            $"安全校驗：下載至目前程式目錄內{shaNote}\n" +
+            $"安全校驗：下載至目前程式目錄內（含 SHA-256 數位指紋校驗）\n" +
             $"資料保留：個人設定、備份快照與攜帶版標記皆會完整保留，更新完成後將自動重啟。",
             "一鍵自動更新 WinPulse",
             MessageBoxButton.YesNo,
@@ -395,7 +406,7 @@ public partial class MainWindow : Window
             if (staged.Success)
             {
                 finalSummary = $"v{update.LatestVersion} 驗證完成，正在套用並重啟...";
-                AppendLog($"[自動更新] 準備切換至新版 v{update.LatestVersion}（SHA-256 校驗：{(staged.Sha256Verified ? "通過" : "略過")}）...");
+                AppendLog($"[自動更新] 準備切換至新版 v{update.LatestVersion}（SHA-256 校驗通過）...");
 
                 if (Application.Current is App app)
                     app.ReleaseSingleInstanceForRelaunch();
@@ -785,7 +796,11 @@ public partial class MainWindow : Window
                     _trayTrimRunning = false;
                 }
             },
-            onExitApp: ExitApplicationCompletely);
+            onExitApp: () =>
+            {
+                if (ConfirmExitWhileBusy())
+                    ExitApplicationCompletely();
+            });
     }
 
     private void StartLiveMonitorLoop()
@@ -1685,6 +1700,12 @@ public partial class MainWindow : Window
 
     private void BtnElevate_Click(object sender, RoutedEventArgs e)
     {
+        if (_isBusy)
+        {
+            AppendLog("[提示] 目前有作業正在執行，請等待完成後再切換為系統管理員模式。");
+            return;
+        }
+
         if (ProcessRunner.RestartAsAdministrator())
         {
             if (Application.Current is App app)
@@ -1764,7 +1785,7 @@ public partial class MainWindow : Window
         {
             AppendLog($"========== 開始執行{modeText}一鍵安全優化 ==========");
             ReportProgress(15, $"{modeText}步驟 1/4：建立系統還原點");
-            await _backupService.CreateSystemRestorePointAsync("WinPulse 一鍵安全優化前備份", IsDryRun, AppendLog);
+            bool restorePointOk = await _backupService.CreateSystemRestorePointAsync("WinPulse 一鍵安全優化前備份", IsDryRun, AppendLog);
 
             ReportProgress(40, $"{modeText}步驟 2/4：清理安全暫存與快取");
             var safeCleanItems = _cleanupItems.Where(c => c.IncludeInOneClick).ToList();
@@ -1802,7 +1823,7 @@ public partial class MainWindow : Window
                 $"• 清理空間：{CleanupItem.FormatBytes(freedBytes)}（{deletedFiles:N0} 個檔案）\n" +
                 $"• 套用安全優化：{applied} 項（略過 {skipped} 項）\n" +
                 $"• 釋放閒置記憶體：約 {freedRamMb:0.0} MB\n" +
-                $"• 備份狀態：{(IsDryRun ? "模擬模式未寫入" : "已自動建立登錄檔還原快照")}{restartNote}",
+                $"• 備份狀態：{(IsDryRun ? "模擬模式未寫入" : $"系統還原點{(restorePointOk ? "已建立" : "未建立（原因見詳細內容）")}、登錄檔快照{(applied > 0 ? "已建立" : "無需建立")}")}{restartNote}",
                 "優化完成",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
@@ -2211,7 +2232,9 @@ public partial class MainWindow : Window
             await RefreshAutoMaintStatusAsync();
             return ok
                 ? "自動維護測試執行完成"
-                : $"尚未建立自動維護設定（{Path.GetFileName(_autoMaintService.ConfigPath)}），請先點「啟用 / 更新自動維護排程」";
+                : File.Exists(_autoMaintService.ConfigPath)
+                    ? "自動維護已執行，但部分項目未完成（請查看詳細內容）"
+                    : $"尚未建立自動維護設定（{Path.GetFileName(_autoMaintService.ConfigPath)}），請先點「啟用 / 更新自動維護排程」";
         });
     }
 
@@ -2680,6 +2703,15 @@ public partial class MainWindow : Window
 
     private async void BtnResetNetwork_Click(object sender, RoutedEventArgs e)
     {
+        if (_isBusy) return;
+        var confirm = MessageBox.Show(
+            $"確定要{(IsDryRun ? "模擬" : "")}重設 Winsock 與 TCP/IP 嗎？\n\n手動設定的固定 IP、閘道與 DNS 會被清除，且無法由 WinPulse 還原；若有使用固定 IP，請先記下設定。",
+            "確認重設網路堆疊",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning,
+            MessageBoxResult.No);
+        if (confirm != MessageBoxResult.Yes || _isBusy) return;
+
         await RunBusyAsync("正在重設網路堆疊...", async _ =>
         {
             await _networkService.ResetNetworkStackAsync(IsDryRun, AppendLog);

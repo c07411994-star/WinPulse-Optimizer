@@ -303,7 +303,8 @@ public static class ProcessRunner
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            StandardInputEncoding = Encoding.UTF8,
+            // 不可帶 BOM：PowerShell 會把 BOM 併入第一行指令而使其失效
+            StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
             CreateNoWindow = true
@@ -326,7 +327,7 @@ public static class ProcessRunner
             var errTask = ReadEncodedLinesAsync(process.StandardError, onOutputLine, isErr: true, effectiveCt);
 
             await process.StandardInput.WriteLineAsync("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8".AsMemory(), effectiveCt);
-            await process.StandardInput.WriteLineAsync(script.AsMemory(), effectiveCt);
+            await process.StandardInput.WriteAsync(PowerShellScript.PrepareForStdin(script).AsMemory(), effectiveCt);
             process.StandardInput.Close();
 
             await Task.WhenAll(outTask, errTask, process.WaitForExitAsync(effectiveCt));

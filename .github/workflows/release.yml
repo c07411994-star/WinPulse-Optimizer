@@ -21,6 +21,17 @@ jobs:
         with:
           dotnet-version: '9.0.x'
 
+      - name: Verify tag matches project version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          $projectVersion = dotnet msbuild WinPulseOptimizer.csproj -getProperty:Version
+          if ("v$projectVersion" -ne $env:GITHUB_REF_NAME) {
+            throw "Tag $env:GITHUB_REF_NAME does not match csproj <Version> $projectVersion."
+          }
+
+      - name: Run tests
+        run: dotnet test tests/WinPulseOptimizer.Tests -c Release
+
       - name: Publish Portable Light Edition (Framework-Dependent)
         run: |
           dotnet publish WinPulseOptimizer.csproj -c Release -r win-x64 --self-contained false `

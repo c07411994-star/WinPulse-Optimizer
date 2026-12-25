@@ -125,21 +125,21 @@ public sealed class DebloatService
                 continue;
             }
 
-            var safeName = app.PackagePattern.Replace("'", "''");
+            var namePattern = PowerShellScript.ToLiteral(app.PackagePattern + "*"); // 與掃描時的前綴比對一致
             var script = $@"
 try {{
-    $pkgs = @(Get-AppxPackage -Name '*{safeName}*' -ErrorAction Stop)
+    $pkgs = @(Get-AppxPackage -Name {namePattern} -ErrorAction Stop)
     if ($pkgs.Count -eq 0) {{
         Write-Output 'ALREADY_ABSENT'
         exit 0
     }}
     $pkgs | Remove-AppxPackage -ErrorAction Stop
-    $remaining = @(Get-AppxPackage -Name '*{safeName}*' -ErrorAction SilentlyContinue)
+    $remaining = @(Get-AppxPackage -Name {namePattern} -ErrorAction SilentlyContinue)
     if ($remaining.Count -eq 0) {{
         Write-Output 'REMOVED_OK'
         exit 0
     }} else {{
-        Write-Error '套件移除後仍存在於系統中。'
+        Write-Error {PowerShellScript.ToLiteral("套件移除後仍存在於系統中。")}
         exit 1
     }}
 }} catch {{
