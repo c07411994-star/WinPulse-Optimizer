@@ -85,6 +85,7 @@ public partial class MainWindow : Window
     private MiniMonitorWindow? _miniMonitor;
     private TrayIconService? _trayService;
     private CancellationTokenSource? _wingetCts;
+    private CancellationTokenSource? _scanCts;
     private CancellationTokenSource? _updateCts;
     private AppSettings _settings = new();
     private bool _isInitializingSettings = true;
@@ -1267,6 +1268,7 @@ public partial class MainWindow : Window
         catch (OperationCanceledException)
         {
             summary = "已取消作業";
+            isFinishedOnDone = false;
         }
         catch (Exception ex)
         {
@@ -1277,6 +1279,45 @@ public partial class MainWindow : Window
         {
             SetBusy(false, summary, isFinished: isFinishedOnDone);
         }
+    }
+
+    /// <summary>執行唯讀掃描，期間於狀態列提供取消按鈕。取消時保留畫面上原有的結果。</summary>
+    private async Task RunCancellableScanAsync(string startStatus, Func<CancellationToken, Task<string>> scan)
+    {
+        if (_isBusy) return;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_appCts.Token);
+        _scanCts = cts;
+        BtnCancelScan.Content = "取消掃描";
+        BtnCancelScan.IsEnabled = true;
+        BtnCancelScan.Visibility = Visibility.Visible;
+        try
+        {
+            await RunBusyAsync(startStatus, async _ =>
+            {
+                try
+                {
+                    return await scan(cts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    AppendLog("[已取消] 使用者中止了掃描，未變更任何檔案。");
+                    throw;
+                }
+            });
+        }
+        finally
+        {
+            _scanCts = null;
+            BtnCancelScan.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void BtnCancelScan_Click(object sender, RoutedEventArgs e)
+    {
+        if (_scanCts is null) return;
+        BtnCancelScan.IsEnabled = false;
+        BtnCancelScan.Content = "取消中...";
+        _scanCts.Cancel();
     }
 
     private void ReportProgress(double percent, string status)
@@ -1851,9 +1892,9 @@ public partial class MainWindow : Window
     // ==================== 空間清理、WinSxS 與大檔案分析 ====================
     private async void BtnScanCleanup_Click(object sender, RoutedEventArgs e)
     {
-        await RunBusyAsync("正在掃描磁碟暫存與快取空間...", async _ =>
+        await RunCancellableScanAsync("正在掃描磁碟暫存與快取空間...", async ct =>
         {
-            await _cleanupService.ScanAsync(_cleanupItems.ToList(), AppendLog);
+            await _cleanupService.ScanAsync(_cleanupItems.ToList(), AppendLog, ct);
             UpdateCleanupTotalHeader();
             return $"空間掃描完成：共可安全釋放約 {CleanupItem.FormatBytes(_cleanupItems.Sum(i => i.SizeBytes))}";
         });
@@ -1999,9 +2040,9 @@ public partial class MainWindow : Window
         var minMbStr = (CmbLargeMinSize.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "100";
         long minBytes = long.TryParse(minMbStr, out var mb) ? mb * 1024L * 1024L : 100L * 1024L * 1024L;
 
-        await RunBusyAsync("正在掃描大檔案空間佔用排行...", async _ =>
+        await RunCancellableScanAsync("正在掃描大檔案空間佔用排行...", async ct =>
         {
-            var files = await _largeFileService.ScanLargeFilesAsync(scope, minBytes, 25, AppendLog);
+            var files = await _largeFileService.ScanLargeFilesAsync(scope, minBytes, 25, AppendLog, ct);
             _largeFiles.Clear();
             foreach (var f in files) _largeFiles.Add(f);
             EmptyLargeFilesCard.Visibility = _largeFiles.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -2047,9 +2088,9 @@ public partial class MainWindow : Window
         var minMbStr = (CmbDupMinSize.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "10";
         long minBytes = long.TryParse(minMbStr, out var mb) ? mb * 1024L * 1024L : 10L * 1024L * 1024L;
 
-        await RunBusyAsync("正在以 SHA-256 三階段精準掃描重複大檔案...", async _ =>
+        await RunCancellableScanAsync("正在以 SHA-256 三階段精準掃描重複大檔案...", async ct =>
         {
-            var found = await _dupEmptyService.ScanDuplicatesAsync(_dupScanScope, minBytes, AppendLog, ReportProgress);
+            var found = await _dupEmptyService.ScanDuplicatesAsync(_dupScanScope, minBytes, AppendLog, ReportProgress, ct);
             _duplicateFiles.Clear();
             foreach (var f in found) _duplicateFiles.Add(f);
 
@@ -2065,9 +2106,9 @@ public partial class MainWindow : Window
 
     private async void BtnScanEmptyFolders_Click(object sender, RoutedEventArgs e)
     {
-        await RunBusyAsync("正在安全掃描空資料夾...", async _ =>
+        await RunCancellableScanAsync("正在安全掃描空資料夾...", async ct =>
         {
-            var found = await _dupEmptyService.ScanEmptyFoldersAsync(_dupScanScope, AppendLog);
+            var found = await _dupEmptyService.ScanEmptyFoldersAsync(_dupScanScope, AppendLog, ct);
             _emptyFolders.Clear();
             foreach (var f in found) _emptyFolders.Add(f);
 

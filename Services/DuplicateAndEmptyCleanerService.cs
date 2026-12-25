@@ -425,11 +425,13 @@ public sealed class DuplicateAndEmptyCleanerService
                 CollectFilesBySize(root, minBytes, bySize, visitedPaths, ct);
             }
 
+            ct.ThrowIfCancellationRequested();
+
             // Deduplicate NTFS hard links within same-size groups before hashing so hard links are never flagged as duplicates
             var sizeGroups = new List<List<FileInfo>>();
             foreach (var group in bySize.Values.Where(g => g.Count >= 2))
             {
-                if (ct.IsCancellationRequested) break;
+                ct.ThrowIfCancellationRequested();
                 var uniqueInodes = new HashSet<(uint VolumeSerial, uint FileIndexHigh, uint FileIndexLow)>();
                 var distinctFiles = new List<FileInfo>(group.Count);
                 foreach (var fi in group)
@@ -451,9 +453,10 @@ public sealed class DuplicateAndEmptyCleanerService
             var preHashGroups = new Dictionary<string, List<FileInfo>>();
             foreach (var group in sizeGroups)
             {
-                if (ct.IsCancellationRequested) break;
+                ct.ThrowIfCancellationRequested();
                 foreach (var fi in group)
                 {
+                    ct.ThrowIfCancellationRequested();
                     var pre = ComputeQuickHash(fi.FullName);
                     if (pre is null) continue;
                     var key = $"{fi.Length}:{pre}";
@@ -472,14 +475,14 @@ public sealed class DuplicateAndEmptyCleanerService
 
             foreach (var group in candidateGroups)
             {
-                if (ct.IsCancellationRequested) break;
+                ct.ThrowIfCancellationRequested();
                 processed++;
                 double pct = 50 + (candidateGroups.Count > 0 ? processed * 45.0 / candidateGroups.Count : 45);
                 onProgress?.Invoke(pct, $"階段 3/3：SHA-256 精準驗證 ({processed}/{candidateGroups.Count})...");
 
                 foreach (var fi in group)
                 {
-                    var sha = ComputeFullSha256(fi.FullName);
+                    var sha = ComputeFullSha256(fi.FullName, ct);
                     if (sha is null) continue;
                     if (!fullHashGroups.TryGetValue(sha, out var list))
                     {
@@ -523,7 +526,7 @@ public sealed class DuplicateAndEmptyCleanerService
             var totalBytes = results.Sum(r => r.SizeBytes);
             log?.Invoke($"重複大檔案掃描完成：發現 {results.Count} 個重複副本，可安全釋放約 {CleanupItem.FormatBytes(totalBytes)}。");
             return results;
-        }, ct);
+        });
     }
 
     public Task<List<EmptyFolderItem>> ScanEmptyFoldersAsync(
@@ -550,10 +553,12 @@ public sealed class DuplicateAndEmptyCleanerService
                 catch { /* ignore */ }
             }
 
+            ct.ThrowIfCancellationRequested();
+
             var sorted = empties.OrderBy(e => e.FullPath).ToList();
             log?.Invoke($"空資料夾掃描完成：發現 {sorted.Count} 個可安全清理的空資料夾。");
             return sorted;
-        }, ct);
+        });
     }
 
     private static bool CheckSubtreeEmpty(string dirPath, List<EmptyFolderItem> empties, CancellationToken ct)
@@ -814,15 +819,23 @@ public sealed class DuplicateAndEmptyCleanerService
         catch { return null; }
     }
 
-    private static string? ComputeFullSha256(string path)
+    internal static string? ComputeFullSha256(string path, CancellationToken ct)
     {
         try
         {
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            using var sha = SHA256.Create();
-            return Convert.ToHexString(sha.ComputeHash(fs));
+            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            var buf = new byte[1024 * 1024];
+            int read;
+            do
+            {
+                ct.ThrowIfCancellationRequested();
+                read = fs.Read(buf, 0, buf.Length);
+                sha.AppendData(buf, 0, read);
+            } while (read > 0);
+            return Convert.ToHexString(sha.GetHashAndReset());
         }
-        catch { return null; }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return null; }
     }
 
     public static void RevealPath(string path)
