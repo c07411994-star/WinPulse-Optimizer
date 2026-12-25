@@ -1509,8 +1509,8 @@
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0" Text="啟動時自動檢查 GitHub 新版本" FontSize="14" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                            <Border Grid.Column="1" Style="{StaticResource InfoTipBadge}" ToolTip="每次開啟 WinPulse 時靜默檢查 GitHub Releases 是否有更新版本；僅在發現新版時於總覽頂部顯示輕量提示，絕不彈窗打擾。">
+                                            <TextBlock Grid.Column="0" Text="自動更新 WinPulse" FontSize="14" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                            <Border Grid.Column="1" Style="{StaticResource InfoTipBadge}" ToolTip="啟動時與執行期間每 6 小時檢查一次 GitHub 新版，於背景下載並驗證 SHA-256。新版會在視窗收到系統匣後或結束程式時自動套用，不會打斷操作。">
                                                 <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                             </Border>
                                         </Grid>

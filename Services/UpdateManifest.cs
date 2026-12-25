@@ -48,3 +48,44 @@ public static class UpdateManifest
         return null;
     }
 }
+
+public enum AutoUpdateAction
+{
+    /// <summary>沒有新版，或這次無法連線。</summary>
+    None,
+    /// <summary>已公開但附件尚未上傳完成，稍後再查。</summary>
+    WaitForAssets,
+    /// <summary>可在背景下載並驗證。</summary>
+    DownloadSilently,
+    /// <summary>這個版本沒有可驗證的附件，只能請使用者手動下載。</summary>
+    ShowManualDownload
+}
+
+/// <summary>背景自動更新的時機判斷（純邏輯，不含網路與 UI）。</summary>
+public static class AutoUpdatePolicy
+{
+    // 新版公開後約需 1～2 分鐘才會附上下載檔，期間不可誤判為只能手動下載
+    public const int MaxAssetChecks = 15;
+
+    public static (AutoUpdateAction Action, TimeSpan NextCheck) Decide(
+        bool success, bool hasUpdate, bool canSelfUpdate, int assetChecks)
+    {
+        if (!success) return (AutoUpdateAction.None, TimeSpan.FromMinutes(15));
+
+        var regular = TimeSpan.FromHours(6);
+        if (!hasUpdate) return (AutoUpdateAction.None, regular);
+        if (canSelfUpdate) return (AutoUpdateAction.DownloadSilently, regular);
+        return assetChecks < MaxAssetChecks
+            ? (AutoUpdateAction.WaitForAssets, TimeSpan.FromMinutes(1))
+            : (AutoUpdateAction.ShowManualDownload, regular);
+    }
+
+    /// <summary>避免附件版本有誤時反覆下載、重啟。</summary>
+    public static bool IsNewer(string? candidate, string current)
+    {
+        // FileVersion 為四段、目前版本為三段，直接比較會把 2.11.0.0 視為比 2.11.0 新
+        return Version.TryParse(candidate, out var c)
+            && Version.TryParse(current, out var v)
+            && new Version(c.Major, c.Minor, Math.Max(c.Build, 0)) > new Version(v.Major, v.Minor, Math.Max(v.Build, 0));
+    }
+}

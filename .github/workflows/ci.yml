@@ -1,43 +1,51 @@
 name: CI
+
 on:
   push:
-    branches: ['claude/**']
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
 jobs:
-  repro:
+  build-and-test:
     runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        edition: [Light, Standalone]
     steps:
-      - name: Update from v2.10.0
-        shell: powershell
-        timeout-minutes: 5
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 9 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Build application
+        run: dotnet build WinPulseOptimizer.csproj -c Release -warnaserror
+
+      - name: Run tests
+        env:
+          WINPULSE_SYSTEM_TESTS: '1' # 實際變更排程、登錄檔與虛擬網卡，僅限拋棄式 runner
+        run: dotnet test tests/WinPulseOptimizer.Tests -c Release --blame --logger "console;verbosity=detailed"
+
+  update:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 9 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Build old and new versions
         run: |
-          $ErrorActionPreference='Continue'
-          Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-          $z="WinPulse-Portable-${{ matrix.edition }}-win-x64.zip"
-          Invoke-WebRequest "https://github.com/c07411994-star/WinPulse-Optimizer/releases/download/v2.10.0/$z" -OutFile $z -UseBasicParsing
-          Expand-Archive $z C:\wp
-          $exe='C:\wp\WinPulseOptimizer.exe'
-          $p=Start-Process $exe -PassThru
-          $A=[System.Windows.Automation.AutomationElement]; $T=[System.Windows.Automation.TreeScope]
-          function Texts($procId){
-            $c=New-Object System.Windows.Automation.PropertyCondition($A::ProcessIdProperty,$procId)
-            $A::RootElement.FindAll($T::Descendants,$c) | % { $_.Current } | ? { $_.Name -match '更新|版本|下載|失敗|v2\.|是\(|Yes' } | % { "$($_.ControlType.ProgrammaticName) [$($_.AutomationId)] $($_.Name)" } | select -Unique -First 30 }
-          function Click($procId,$prop,$val){
-            $c=New-Object System.Windows.Automation.AndCondition((New-Object System.Windows.Automation.PropertyCondition($A::ProcessIdProperty,$procId)),(New-Object System.Windows.Automation.PropertyCondition($prop,$val)))
-            $e=$A::RootElement.FindFirst($T::Descendants,$c)
-            if($e){ $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); "clicked $val" } else { "not found $val" } }
-          Start-Sleep 20; "== banner"; Texts $p.Id
-          $job=Start-Job { Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c,string t); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);'
-            for($i=0;$i -lt 60;$i++){ $h=[W.U]::FindWindow('#32770',$null); if($h -ne [IntPtr]::Zero){ [W.U]::PostMessage($h,0x111,[IntPtr]6,[IntPtr]::Zero); "yes sent"; return }; Start-Sleep -m 500 } }
-          Start-Sleep 3
-          Click $p.Id $A::AutomationIdProperty 'BtnSelfUpdate'
-          Start-Sleep 25; Receive-Job $job
-          "== after"; Get-CimInstance Win32_Process -Filter "Name='WinPulseOptimizer.exe'" | % { "$($_.ProcessId) $($_.CommandLine)" }
-          (Get-Item $exe).VersionInfo.FileVersion; Get-ChildItem C:\wp -Recurse -File | % FullName
-          Get-Process WinPulseOptimizer -ErrorAction SilentlyContinue | % { "== $($_.Id)"; Texts $_.Id }
-          Get-ChildItem C:\wp -Recurse -Include *.log | % { "== $_"; Get-Content $_ -Encoding UTF8 -Tail 30 }
-          Get-Process WinPulseOptimizer -ErrorAction SilentlyContinue | Stop-Process -Force
-          exit 0
+          foreach ($b in @(@('old', '1.0.0'), @('new', '99.0.0'))) {
+            dotnet publish WinPulseOptimizer.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:Version=$($b[1]) -o publish/$($b[0])
+            if ($LASTEXITCODE) { exit 1 }
+          }
+
+      - name: Run update end to end
+        run: ./tests/update-e2e.ps1 -OldBuild publish/old/WinPulseOptimizer.exe -NewBuild publish/new/WinPulseOptimizer.exe
