@@ -18,7 +18,9 @@ public static class ProcessRunner
     [DllImport("kernel32.dll")]
     private static extern uint GetOEMCP();
 
-    [DllImport("kernel32.dll", SetLastError = true)]
+    // 必須指定 Unicode：預設會把 char[] 當成 ANSI 緩衝區，輸出會變亂碼，
+    // 在單位元組字碼頁的系統上更會寫超出緩衝區而破壞記憶體，導致程式當掉
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern int MultiByteToWideChar(
         uint codePage,
         uint dwFlags,

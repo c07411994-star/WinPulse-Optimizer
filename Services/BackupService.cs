@@ -115,6 +115,13 @@ public sealed class BackupService
         return list.OrderByDescending(s => s.CreatedAt).ToList();
     }
 
+    private static void EnsureRestored(RegistryHive hive, BackupRegistryEntry expected)
+    {
+        var actual = CaptureRegistryEntry(hive, expected.SubKeyPath, expected.ValueName);
+        if (actual.CaptureFailed || actual.Existed != expected.Existed || actual.SerializedValue != expected.SerializedValue)
+            throw new InvalidOperationException("還原後重新讀取的值與快照不符，可能受群組原則或防護軟體管控。");
+    }
+
     public async Task<(int Restored, int Failed)> RestoreSnapshotAsync(BackupSnapshot snapshot, bool dryRun, Action<string>? log = null)
     {
         var (restored, failed) = await Task.Run(() =>
@@ -185,6 +192,7 @@ public sealed class BackupService
                                 }
                             }
                         }
+                        EnsureRestored(hive, entry);
                         localRestored++;
                         continue;
                     }
@@ -210,6 +218,7 @@ public sealed class BackupService
                     };
 
                     targetKey.SetValue(entry.ValueName, valueToWrite, kind);
+                    EnsureRestored(hive, entry);
                     localRestored++;
                 }
                 catch (Exception ex)
@@ -239,7 +248,7 @@ public sealed class BackupService
             else
             {
                 var hRes = await ProcessRunner.RunAsync("powercfg.exe", targetEnabled ? "/h on" : "/h off");
-                if (hRes.Success)
+                if (hRes.Success && TweakCatalog.IsHibernationEnabled() == targetEnabled)
                 {
                     log?.Invoke($"[還原] 已將系統休眠恢復為「{(targetEnabled ? "啟用" : "停用")}」。");
                     restored++;

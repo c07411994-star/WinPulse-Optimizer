@@ -24,4 +24,6 @@ jobs:
         run: dotnet build WinPulseOptimizer.csproj -c Release -warnaserror
 
       - name: Run tests
-        run: dotnet test tests/WinPulseOptimizer.Tests -c Release
+        env:
+          WINPULSE_SYSTEM_TESTS: '1' # 實際變更排程、登錄檔與虛擬網卡，僅限拋棄式 runner
+        run: dotnet test tests/WinPulseOptimizer.Tests -c Release --blame --logger "console;verbosity=detailed"

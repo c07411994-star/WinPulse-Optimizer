@@ -2169,6 +2169,13 @@ public partial class MainWindow : Window
     private async Task RefreshAutoMaintStatusAsync()
     {
         var st = await _autoMaintService.GetStatusAsync();
+        if (st.RunsElevated && !IsDryRun && ProcessRunner.IsAdministrator() &&
+            await AutoMaintenanceService.DowngradeElevatedTaskAsync())
+        {
+            AppendLog("[安全性] 已將自動維護排程由最高權限改為一般權限。");
+            st = await _autoMaintService.GetStatusAsync();
+        }
+
         TxtAutoMaintSummary.Text = st.ScheduleSummary;
         TxtAutoMaintNext.Text = $"下次執行：{st.NextRunTime}";
         TxtAutoMaintLast.Text = $"上次執行：{st.LastRunTime}";
@@ -2195,9 +2202,8 @@ public partial class MainWindow : Window
         var freqKey = (CmbAutoMaintFreq.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "weekly_sun";
         bool cleanTemp = ChkAutoTemp.IsChecked == true;
         bool flushDns = ChkAutoDns.IsChecked == true;
-        bool trimSsd = ChkAutoTrim.IsChecked == true;
 
-        if (!cleanTemp && !flushDns && !trimSsd)
+        if (!cleanTemp && !flushDns)
         {
             MessageBox.Show("請至少勾選一項自動維護項目。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
@@ -2205,7 +2211,7 @@ public partial class MainWindow : Window
 
         await RunBusyAsync("正在設定 Windows 工作排程器自動維護任務...", async _ =>
         {
-            var ok = await _autoMaintService.EnableScheduleAsync(freqKey, cleanTemp, flushDns, trimSsd, IsDryRun, AppendLog);
+            var ok = await _autoMaintService.EnableScheduleAsync(freqKey, cleanTemp, flushDns, IsDryRun, AppendLog);
             await RefreshAutoMaintStatusAsync();
             return ok
                 ? (IsDryRun ? "模擬預覽完成：將註冊 Windows 定期自動維護排程" : "已成功啟用 Windows 定期自動維護排程")
@@ -2636,11 +2642,44 @@ public partial class MainWindow : Window
 
         await RunBusyAsync($"正在套用 {config.Name}...", async _ =>
         {
-            var ok = await _networkService.SetDnsPresetAsync(adapter.Name, config.Name, config.Primary, config.Secondary, IsDryRun, AppendLog);
+            var ok = await _networkService.SetDnsPresetAsync(adapter, config.Name, config.Primary, config.Secondary, IsDryRun, AppendLog);
             ReloadAdapters();
             return ok
                 ? $"DNS 已更新：{adapter.Name} → {config.Name}" + (IsDryRun ? "（模擬預覽）" : "")
-                : "DNS 變更未完成（請確認已使用系統管理員權限）";
+                : "DNS 變更未完成（需系統管理員權限，原因見詳細內容）";
+        });
+    }
+
+    private async void BtnRestoreDns_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isBusy) return;
+        if (CmbAdapters.SelectedItem is not NetworkAdapterItem adapter)
+        {
+            MessageBox.Show("請先選擇一張已連線的網路介面卡。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var backup = _networkService.GetDnsBackup(adapter);
+        if (backup is null)
+        {
+            MessageBox.Show(
+                $"「{adapter.Name}」沒有可還原的 DNS 備份。\n\nWinPulse 會在變更 DNS 前自動備份原本的設定。",
+                "還原原本 DNS", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var confirm = MessageBox.Show(
+            $"要把「{adapter.Name}」的 DNS 還原為 {backup.CapturedAt:yyyy-MM-dd HH:mm} 備份的設定嗎？\n\n{backup.Original.Describe()}",
+            "還原原本 DNS", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes) return;
+
+        await RunBusyAsync("正在還原原本的 DNS...", async _ =>
+        {
+            var ok = await _networkService.RestoreOriginalDnsAsync(adapter, IsDryRun, AppendLog);
+            ReloadAdapters();
+            return ok
+                ? $"DNS 已還原：{adapter.Name}" + (IsDryRun ? "（模擬預覽）" : "")
+                : "DNS 還原未完成（需系統管理員權限，原因見詳細內容）";
         });
     }
 

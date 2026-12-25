@@ -1229,7 +1229,7 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                                         <TextBlock Text="DNS 快速切換" FontSize="15" FontWeight="SemiBold" Foreground="White"/>
-                                        <Border Style="{StaticResource InfoTipBadge}" ToolTip="選擇作用中的網路介面卡並一鍵套用公共高速 IPv4 + IPv6 DNS（需管理員權限），隨時可恢復為自動取得 (DHCP)。">
+                                        <Border Style="{StaticResource InfoTipBadge}" ToolTip="選擇作用中的網路介面卡並一鍵套用公共高速 IPv4 + IPv6 DNS（需管理員權限）。變更前會自動備份，可隨時還原原本的設定，或恢復為自動取得 (DHCP)。">
                                             <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                         </Border>
                                     </StackPanel>
@@ -1245,6 +1245,7 @@
                                     <Button Content="Quad9 防惡意" Style="{StaticResource SecondaryButton}" Margin="0,0,8,8" Tag="quad9" Click="BtnDnsPreset_Click"/>
                                     <Button Content="AdGuard 去廣告" Style="{StaticResource SecondaryButton}" Margin="0,0,8,8" Tag="adguard" Click="BtnDnsPreset_Click"/>
                                     <Button Content="恢復 DHCP" Style="{StaticResource DangerButton}" Margin="0,0,8,8" Tag="dhcp" Click="BtnDnsPreset_Click"/>
+                                    <Button Content="還原原本 DNS" Style="{StaticResource SecondaryButton}" Margin="0,0,8,8" ToolTip="還原為 WinPulse 變更之前的設定，包含手動指定的 DNS。" Click="BtnRestoreDns_Click"/>
                                 </WrapPanel>
 
                                 <!-- 智慧 Ping 延遲測速與判讀建議區 -->
@@ -1583,7 +1584,7 @@
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                                             <TextBlock Text="排程頻率" FontSize="14" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center"/>
-                                            <Border Style="{StaticResource InfoTipBadge}" ToolTip="透過 Windows 原生工作排程器註冊無頭維護任務（--run-maintenance），完全不需常駐背景程式，設定檔儲存於 maintenance_config.json。">
+                                            <Border Style="{StaticResource InfoTipBadge}" ToolTip="透過 Windows 原生工作排程器註冊無頭維護任務（--run-maintenance），以一般權限執行且不需常駐背景程式，設定檔儲存於 maintenance_config.json。">
                                                 <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                             </Border>
                                         </StackPanel>
@@ -1608,8 +1609,8 @@
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" Text="清理使用者與系統暫存檔" FontSize="13.5" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                                <Border Grid.Column="1" Style="{StaticResource InfoTipBadge}" ToolTip="安全清理使用者與系統 Temp 中的過期暫存垃圾（自動略過符號連結與使用中檔案）。">
+                                                <TextBlock Grid.Column="0" Text="清理使用者暫存檔" FontSize="13.5" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                <Border Grid.Column="1" Style="{StaticResource InfoTipBadge}" ToolTip="安全清理使用者 Temp 中的過期暫存垃圾（自動略過符號連結與使用中檔案）。">
                                                     <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                 </Border>
                                             </Grid>
@@ -1637,25 +1638,7 @@
                                         </Grid>
                                     </Border>
 
-                                    <Border Background="#0D1424" BorderBrush="#1F2C43" BorderThickness="1" CornerRadius="8" Padding="14,10" Margin="0,0,0,16">
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-                                            <Grid Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,10,0">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" Text="系統碟 SSD/HDD 智慧最佳化" FontSize="13.5" Foreground="White" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                                <Border Grid.Column="1" Style="{StaticResource InfoTipBadge}" ToolTip="定期執行系統碟最佳化（SSD 執行安全 TRIM、HDD 執行重組，需以管理員權限啟用排程）。">
-                                                    <TextBlock Text="?" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                </Border>
-                                            </Grid>
-                                            <CheckBox x:Name="ChkAutoTrim" Grid.Column="1" IsChecked="True" Style="{StaticResource ToggleSwitch}"/>
-                                        </Grid>
-                                    </Border>
+                                    <TextBlock Text="系統碟最佳化需要管理員權限，因此不列入自動維護。Windows 內建的「最佳化磁碟機」預設每週執行；要立即執行，請到「效能磁碟」的「磁碟最佳化」。" FontSize="12" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" Margin="2,4,0,16"/>
 
                                     <StackPanel Orientation="Horizontal">
                                         <Button Content="啟用 / 更新自動維護排程" Style="{StaticResource PrimaryButton}" Padding="18,9" Margin="0,0,10,0" Click="BtnEnableAutoMaint_Click"/>

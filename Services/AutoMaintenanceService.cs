@@ -7,6 +7,10 @@ using WinPulseOptimizer.Models;
 
 namespace WinPulseOptimizer.Services;
 
+/// <summary>
+/// 定期自動維護。排程一律以一般權限執行：排程會自動啟動位於使用者可寫入目錄的執行檔，
+/// 若以最高權限執行，任何以該使用者身分執行的程式都能藉由替換檔案或環境變數取得系統管理員權限。
+/// </summary>
 public sealed class AutoMaintenanceService
 {
     public const string TaskName = "WinPulse_AutoMaintenance";
@@ -23,7 +27,6 @@ public sealed class AutoMaintenanceService
         public string FrequencyKey { get; set; } = "weekly_sun";
         public bool CleanTemp { get; set; } = true;
         public bool FlushDns { get; set; } = true;
-        public bool TrimSsd { get; set; } = true;
     }
 
     public string ScriptDirectory { get; }
@@ -61,7 +64,28 @@ public sealed class AutoMaintenanceService
             config = new MaintenanceConfig();
         }
 
+        // 舊版以最高權限建立的排程，執行到新版時自行降為一般權限
+        if (ProcessRunner.IsAdministrator() && await DowngradeElevatedTaskAsync())
+            AppendLogLine(logPath, "[安全性] 已將自動維護排程由最高權限改為一般權限。");
+
         await RunMaintenanceCoreAsync(config, logPath, log: null);
+    }
+
+    private static readonly object LogLock = new();
+
+    private static void AppendLogLine(string logPath, string message)
+    {
+        try
+        {
+            lock (LogLock)
+            {
+                File.AppendAllText(
+                    logPath,
+                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}",
+                    new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            }
+        }
+        catch { /* ignore log write error */ }
     }
 
     private static async Task<bool> RunMaintenanceCoreAsync(
@@ -70,19 +94,10 @@ public sealed class AutoMaintenanceService
         Action<string>? log)
     {
         bool allOk = true;
-        var logLock = new object();
 
         void WriteLog(string message)
         {
-            var line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}";
-            try
-            {
-                lock (logLock)
-                {
-                    File.AppendAllText(logPath, line + Environment.NewLine, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-                }
-            }
-            catch { /* ignore log write error */ }
+            AppendLogLine(logPath, message);
             log?.Invoke(message);
         }
 
@@ -93,23 +108,7 @@ public sealed class AutoMaintenanceService
             try
             {
                 var (freedBytes, deletedFiles) = await Task.Run(() =>
-                {
-                    long freed = 0;
-                    int deleted = 0;
-                    var targets = new[]
-                    {
-                        Path.GetTempPath(),
-                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp")
-                    };
-
-                    foreach (var dir in targets)
-                    {
-                        var (bytes, files) = SafeFileCleaner.Clean(dir, "*", CleanupService.ProtectedDirectories);
-                        freed += bytes;
-                        deleted += files;
-                    }
-                    return (freed, deleted);
-                });
+                    SafeFileCleaner.Clean(Path.GetTempPath(), "*", SafeFileCleaner.DefaultProtectedDirectories));
 
                 WriteLog($"[暫存清理] 已安全清理 {deletedFiles:N0} 個暫存檔，釋放約 {CleanupItem.FormatBytes(freedBytes)}（自動略過符號連結與使用中檔案）。");
             }
@@ -134,21 +133,6 @@ public sealed class AutoMaintenanceService
             }
         }
 
-        if (config.TrimSsd)
-        {
-            var sysDrive = (Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\").TrimEnd('\\');
-            var defragRes = await ProcessRunner.RunAsync("defrag.exe", $"{sysDrive} /O");
-            if (defragRes.Success)
-            {
-                WriteLog($"[磁碟最佳化] 已完成系統碟 ({sysDrive}) 智慧最佳化（依媒體類型自動執行 TRIM／重組）。");
-            }
-            else
-            {
-                allOk = false;
-                WriteLog($"[磁碟最佳化未完成] {sysDrive} 回傳代碼 {defragRes.ExitCode}（可能需要管理員權限）：{defragRes.StdErr} {defragRes.StdOut}".Trim());
-            }
-        }
-
         WriteLog("=== WinPulse 自動維護結束 ===");
         return allOk;
     }
@@ -161,22 +145,19 @@ if (-not $t) {{ Write-Output 'NONE'; exit 0 }}
 $info = Get-ScheduledTaskInfo -TaskName '{TaskName}' -ErrorAction SilentlyContinue
 $next = if ($info.NextRunTime -and $info.NextRunTime.Year -gt 2000) {{ $info.NextRunTime.ToString('yyyy-MM-dd HH:mm') }} else {{ 'NONE' }}
 $last = if ($info.LastRunTime -and $info.LastRunTime.Year -gt 2000) {{ $info.LastRunTime.ToString('yyyy-MM-dd HH:mm') }} else {{ 'NONE' }}
-Write-Output ""OK|$($t.State)|$next|$last""
+Write-Output ""OK|$($t.State)|$next|$last|$($t.Principal.RunLevel)""
 ";
         var res = await ProcessRunner.RunPowerShellAsync(ps);
-        var okLine = res.StdOut
-            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
-            .Select(l => l.Trim())
-            .FirstOrDefault(l => l.StartsWith("OK|", StringComparison.Ordinal));
+        var lines = res.StdOut.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var okLine = lines.FirstOrDefault(l => l.StartsWith("OK|", StringComparison.Ordinal));
 
         if (okLine is null)
         {
+            bool confirmedAbsent = lines.Contains("NONE");
             return new AutoMaintenanceStatus
             {
-                IsEnabled = false,
-                ScheduleSummary = "尚未啟用自動維護排程",
-                NextRunTime = "-",
-                LastRunTime = "-"
+                QuerySucceeded = confirmedAbsent,
+                ScheduleSummary = confirmedAbsent ? "尚未啟用自動維護排程" : "無法讀取自動維護排程狀態"
             };
         }
 
@@ -184,10 +165,17 @@ Write-Output ""OK|$($t.State)|$next|$last""
         var state = parts.Length > 1 ? parts[1].Trim() : "";
         bool isEnabled = !state.Equals("Disabled", StringComparison.OrdinalIgnoreCase);
 
+        bool runsElevated = parts.Length > 4 && parts[4].Equals("Highest", StringComparison.OrdinalIgnoreCase);
+
         return new AutoMaintenanceStatus
         {
+            QuerySucceeded = true,
+            Exists = true,
             IsEnabled = isEnabled,
-            ScheduleSummary = isEnabled
+            RunsElevated = runsElevated,
+            ScheduleSummary = runsElevated
+                ? "排程仍以最高權限執行，請點左下角「提權」以改為一般權限"
+                : isEnabled
                 ? $"已啟用（Windows 工作排程器：{TaskName}）"
                 : $"排程已停用（Windows 工作排程器狀態：{state}）",
             NextRunTime = isEnabled && parts.Length > 2 ? (parts[2] == "NONE" ? "依登入事件觸發" : parts[2]) : "-",
@@ -199,13 +187,12 @@ Write-Output ""OK|$($t.State)|$next|$last""
         string frequencyKey,
         bool cleanTemp,
         bool flushDns,
-        bool trimSsd,
         bool dryRun,
         Action<string>? log = null)
     {
         if (dryRun)
         {
-            log?.Invoke($"[模擬預覽] 將建立 Windows 工作排程「{TaskName}」（頻率：{frequencyKey}，清理暫存={cleanTemp}，清除DNS={flushDns}，磁碟最佳化={trimSsd}）。");
+            log?.Invoke($"[模擬預覽] 將建立 Windows 工作排程「{TaskName}」（頻率：{frequencyKey}，清理暫存={cleanTemp}，清除DNS={flushDns}）。");
             return true;
         }
 
@@ -221,8 +208,7 @@ Write-Output ""OK|$($t.State)|$next|$last""
         {
             FrequencyKey = frequencyKey,
             CleanTemp = cleanTemp,
-            FlushDns = flushDns,
-            TrimSsd = trimSsd
+            FlushDns = flushDns
         };
         File.WriteAllText(ConfigPath, JsonSerializer.Serialize(config, JsonOptions), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
@@ -248,11 +234,10 @@ Write-Output ""OK|$($t.State)|$next|$last""
             "weekly_sun" => "New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At '03:00'",
             "weekly_mon" => "New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday -At '12:00'",
             "every_3days" => "New-ScheduledTaskTrigger -Daily -DaysInterval 3 -At '03:00'",
-            "on_logon" => "New-ScheduledTaskTrigger -AtLogOn",
+            "on_logon" => "New-ScheduledTaskTrigger -AtLogOn -User \"$env:USERDOMAIN\\$env:USERNAME\"",
             _ => "New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At '03:00'"
         };
 
-        string runLevel = ProcessRunner.IsAdministrator() ? "Highest" : "Limited";
         string psExe = PowerShellScript.ToLiteral(exePath);
         string psArg = PowerShellScript.ToLiteral(argument);
         string psWorkDir = PowerShellScript.ToLiteral(Path.GetDirectoryName(exePath) ?? ScriptDirectory);
@@ -261,9 +246,11 @@ Write-Output ""OK|$($t.State)|$next|$last""
 try {{
     $action = New-ScheduledTaskAction -Execute {psExe} -Argument {psArg} -WorkingDirectory {psWorkDir}
     $trigger = {triggerExpr}
-    $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel {runLevel}
+    $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 1)
     Register-ScheduledTask -TaskName '{TaskName}' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null
+    $t = Get-ScheduledTask -TaskName '{TaskName}' -ErrorAction Stop
+    if ($t.State -eq 'Disabled' -or $t.Principal.RunLevel -ne 'Limited' -or $t.Actions[0].Execute -ne {psExe}) {{ throw 'VERIFY_FAILED' }}
     Write-Output 'REGISTER_OK'
 }} catch {{
     Write-Error $_.Exception.Message
@@ -273,11 +260,13 @@ try {{
         var res = await ProcessRunner.RunPowerShellAsync(ps, log);
         if (res.Success && res.StdOut.Contains("REGISTER_OK", StringComparison.Ordinal))
         {
-            log?.Invoke($"[完成] 已於 Windows 工作排程器註冊「{TaskName}」自動維護任務（執行層級：{runLevel}）。");
+            log?.Invoke($"[完成] 已於 Windows 工作排程器註冊「{TaskName}」自動維護任務，並確認已生效（以一般權限執行）。");
             return true;
         }
 
-        log?.Invoke($"[失敗] 無法註冊自動維護排程：{res.StdErr} {res.StdOut}".Trim());
+        log?.Invoke(res.StdErr.Contains("VERIFY_FAILED", StringComparison.Ordinal)
+            ? "[失敗] 已送出排程設定，但重新讀取後內容不符，排程可能未生效。"
+            : $"[失敗] 無法註冊自動維護排程（若原排程以管理員權限建立，請先切換為系統管理員模式再更新）：{res.StdErr} {res.StdOut}".Trim());
         return false;
     }
 
@@ -289,8 +278,14 @@ try {{
             return true;
         }
 
+        if (await GetStatusAsync() is { QuerySucceeded: true, Exists: false })
+        {
+            log?.Invoke("[提示] 目前沒有自動維護排程，不需停用。");
+            return true;
+        }
+
         var res = await ProcessRunner.RunAsync("schtasks.exe", $"/Delete /F /TN \"{TaskName}\"", log);
-        if (res.Success)
+        if (res.Success && await GetStatusAsync() is { QuerySucceeded: true, Exists: false })
         {
             log?.Invoke("[完成] 已停用並移除 WinPulse 定期自動維護排程。");
             return true;
@@ -298,6 +293,25 @@ try {{
 
         log?.Invoke($"[失敗] 無法移除排程「{TaskName}」（若原排程以管理員權限建立，請先切換為系統管理員模式再停用）：{res.StdErr} {res.StdOut}".Trim());
         return false;
+    }
+
+    /// <summary>
+    /// 將舊版以最高權限建立的排程改為一般權限（需系統管理員權限）。僅在確實變更並驗證後回傳 true。
+    /// </summary>
+    public static async Task<bool> DowngradeElevatedTaskAsync()
+    {
+        var ps = $@"
+try {{
+    $t = Get-ScheduledTask -TaskName '{TaskName}' -ErrorAction Stop
+    if ($t.Principal.RunLevel -ne 'Highest') {{ Write-Output 'NOT_NEEDED'; exit 0 }}
+    $principal = New-ScheduledTaskPrincipal -UserId $t.Principal.UserId -LogonType Interactive -RunLevel Limited
+    Set-ScheduledTask -TaskName '{TaskName}' -Principal $principal -ErrorAction Stop | Out-Null
+    if ((Get-ScheduledTask -TaskName '{TaskName}' -ErrorAction Stop).Principal.RunLevel -eq 'Limited') {{ Write-Output 'DOWNGRADED_OK' }}
+}} catch {{
+    exit 1
+}}";
+        var res = await ProcessRunner.RunPowerShellAsync(ps).ConfigureAwait(false);
+        return res.Success && res.StdOut.Contains("DOWNGRADED_OK", StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -316,6 +330,7 @@ try {{
     $t = Get-ScheduledTask -TaskName '{TaskName}' -ErrorAction Stop
     $action = New-ScheduledTaskAction -Execute {psExe} -Argument '--run-maintenance' -WorkingDirectory {psWorkDir}
     Set-ScheduledTask -TaskName '{TaskName}' -Action $action -ErrorAction Stop | Out-Null
+    if ((Get-ScheduledTask -TaskName '{TaskName}' -ErrorAction Stop).Actions[0].Execute -ne {psExe}) {{ throw 'VERIFY_FAILED' }}
     Write-Output 'UPDATED_OK'
 }} catch {{
     Write-Output 'NOT_UPDATED'
@@ -347,7 +362,7 @@ try {{
 
         if (dryRun)
         {
-            log?.Invoke($"[模擬預覽] 將立即執行自動維護（清理暫存={config.CleanTemp}，清除DNS={config.FlushDns}，磁碟最佳化={config.TrimSsd}）。");
+            log?.Invoke($"[模擬預覽] 將立即執行自動維護（清理暫存={config.CleanTemp}，清除DNS={config.FlushDns}）。");
             return true;
         }
 
