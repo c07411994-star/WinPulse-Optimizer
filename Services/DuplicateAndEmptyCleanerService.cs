@@ -668,6 +668,14 @@ public sealed class DuplicateAndEmptyCleanerService
                     continue;
                 }
 
+                // 掃描後任一檔案被改寫過，就不再是重複檔
+                if (new FileInfo(item.OriginalPath).Length != item.SizeBytes ||
+                    new FileInfo(item.DuplicatePath).Length != item.SizeBytes)
+                {
+                    log?.Invoke($"[安全略過] 檔案在掃描後已變更，請重新掃描：{item.DuplicatePath}");
+                    continue;
+                }
+
                 if (MoveToRecycleBin(item.DuplicatePath))
                 {
                     removed++;

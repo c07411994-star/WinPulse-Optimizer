@@ -104,8 +104,9 @@ public sealed class AutoMaintenanceService
 
                     foreach (var dir in targets)
                     {
-                        if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
-                            CleanTempDirectorySafe(dir, ref freed, ref deleted);
+                        var (bytes, files) = SafeFileCleaner.Clean(dir, "*", CleanupService.ProtectedDirectories);
+                        freed += bytes;
+                        deleted += files;
                     }
                     return (freed, deleted);
                 });
@@ -152,71 +153,14 @@ public sealed class AutoMaintenanceService
         return allOk;
     }
 
-    private static void CleanTempDirectorySafe(string rootDir, ref long freedBytes, ref int deletedFiles)
-    {
-        try
-        {
-            var rootInfo = new DirectoryInfo(rootDir);
-            if ((rootInfo.Attributes & FileAttributes.ReparsePoint) != 0)
-                return;
-
-            var opts = new EnumerationOptions
-            {
-                IgnoreInaccessible = true,
-                RecurseSubdirectories = true,
-                AttributesToSkip = FileAttributes.ReparsePoint
-            };
-
-            foreach (var filePath in Directory.EnumerateFiles(rootDir, "*", opts))
-            {
-                try
-                {
-                    var fi = new FileInfo(filePath);
-                    if ((fi.Attributes & FileAttributes.ReparsePoint) != 0)
-                        continue;
-                    long len = fi.Length;
-                    if (fi.IsReadOnly) fi.IsReadOnly = false;
-                    fi.Delete();
-                    freedBytes += len;
-                    deletedFiles++;
-                }
-                catch { /* locked or inaccessible -> safely skip */ }
-            }
-
-            CleanEmptySubdirsBottomUp(rootDir);
-        }
-        catch { /* ignore */ }
-    }
-
-    private static void CleanEmptySubdirsBottomUp(string dir)
-    {
-        try
-        {
-            foreach (var subDir in Directory.EnumerateDirectories(dir))
-            {
-                try
-                {
-                    var di = new DirectoryInfo(subDir);
-                    if ((di.Attributes & FileAttributes.ReparsePoint) != 0)
-                        continue;
-                    CleanEmptySubdirsBottomUp(subDir);
-                    if (!Directory.EnumerateFileSystemEntries(subDir).Any())
-                        Directory.Delete(subDir, recursive: false);
-                }
-                catch { /* skip in-use/protected dir */ }
-            }
-        }
-        catch { /* ignore */ }
-    }
-
     public async Task<AutoMaintenanceStatus> GetStatusAsync()
     {
         var ps = $@"
 $t = Get-ScheduledTask -TaskName '{TaskName}' -ErrorAction SilentlyContinue
 if (-not $t) {{ Write-Output 'NONE'; exit 0 }}
 $info = Get-ScheduledTaskInfo -TaskName '{TaskName}' -ErrorAction SilentlyContinue
-$next = if ($info.NextRunTime -and $info.NextRunTime.Year -gt 2000) {{ $info.NextRunTime.ToString('yyyy-MM-dd HH:mm') }} else {{ '依開機事件觸發' }}
-$last = if ($info.LastRunTime -and $info.LastRunTime.Year -gt 2000) {{ $info.LastRunTime.ToString('yyyy-MM-dd HH:mm') }} else {{ '尚未執行過' }}
+$next = if ($info.NextRunTime -and $info.NextRunTime.Year -gt 2000) {{ $info.NextRunTime.ToString('yyyy-MM-dd HH:mm') }} else {{ 'NONE' }}
+$last = if ($info.LastRunTime -and $info.LastRunTime.Year -gt 2000) {{ $info.LastRunTime.ToString('yyyy-MM-dd HH:mm') }} else {{ 'NONE' }}
 Write-Output ""OK|$($t.State)|$next|$last""
 ";
         var res = await ProcessRunner.RunPowerShellAsync(ps);
@@ -246,8 +190,8 @@ Write-Output ""OK|$($t.State)|$next|$last""
             ScheduleSummary = isEnabled
                 ? $"已啟用（Windows 工作排程器：{TaskName}）"
                 : $"排程已停用（Windows 工作排程器狀態：{state}）",
-            NextRunTime = isEnabled && parts.Length > 2 ? parts[2] : "-",
-            LastRunTime = parts.Length > 3 ? parts[3] : "-"
+            NextRunTime = isEnabled && parts.Length > 2 ? (parts[2] == "NONE" ? "依登入事件觸發" : parts[2]) : "-",
+            LastRunTime = parts.Length > 3 ? (parts[3] == "NONE" ? "尚未執行過" : parts[3]) : "-"
         };
     }
 
@@ -309,13 +253,13 @@ Write-Output ""OK|$($t.State)|$next|$last""
         };
 
         string runLevel = ProcessRunner.IsAdministrator() ? "Highest" : "Limited";
-        string psExe = exePath.Replace("'", "''");
-        string psArg = argument.Replace("'", "''");
-        string psWorkDir = (Path.GetDirectoryName(exePath) ?? ScriptDirectory).Replace("'", "''");
+        string psExe = PowerShellScript.ToLiteral(exePath);
+        string psArg = PowerShellScript.ToLiteral(argument);
+        string psWorkDir = PowerShellScript.ToLiteral(Path.GetDirectoryName(exePath) ?? ScriptDirectory);
 
         var ps = $@"
 try {{
-    $action = New-ScheduledTaskAction -Execute '{psExe}' -Argument '{psArg}' -WorkingDirectory '{psWorkDir}'
+    $action = New-ScheduledTaskAction -Execute {psExe} -Argument {psArg} -WorkingDirectory {psWorkDir}
     $trigger = {triggerExpr}
     $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel {runLevel}
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 1)
@@ -364,13 +308,13 @@ try {{
         if (string.IsNullOrWhiteSpace(newExePath) || !File.Exists(newExePath))
             return false;
 
-        string psExe = newExePath.Replace("'", "''");
-        string psWorkDir = (Path.GetDirectoryName(newExePath) ?? "").Replace("'", "''");
+        string psExe = PowerShellScript.ToLiteral(newExePath);
+        string psWorkDir = PowerShellScript.ToLiteral(Path.GetDirectoryName(newExePath) ?? "");
 
         var ps = $@"
 try {{
     $t = Get-ScheduledTask -TaskName '{TaskName}' -ErrorAction Stop
-    $action = New-ScheduledTaskAction -Execute '{psExe}' -Argument '--run-maintenance' -WorkingDirectory '{psWorkDir}'
+    $action = New-ScheduledTaskAction -Execute {psExe} -Argument '--run-maintenance' -WorkingDirectory {psWorkDir}
     Set-ScheduledTask -TaskName '{TaskName}' -Action $action -ErrorAction Stop | Out-Null
     Write-Output 'UPDATED_OK'
 }} catch {{

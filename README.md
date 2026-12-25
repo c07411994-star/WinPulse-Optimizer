@@ -63,6 +63,9 @@
 dotnet build -c Release
 dotnet run -c Release
 
+# 執行測試
+dotnet test tests/WinPulseOptimizer.Tests
+
 # 發佈單一獨立可執行檔（輕量版）
 dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=none -p:DebugSymbols=false -o .\dist
 

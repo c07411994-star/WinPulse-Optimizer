@@ -209,11 +209,18 @@ public sealed class NetworkRepairService
         }
 
         log?.Invoke("正在重設 Winsock 目錄...");
-        await ProcessRunner.RunAsync("netsh.exe", "winsock reset");
+        var winsock = await ProcessRunner.RunAsync("netsh.exe", "winsock reset");
         log?.Invoke("正在重設 TCP/IP 堆疊...");
-        await ProcessRunner.RunAsync("netsh.exe", "int ip reset");
+        var tcpip = await ProcessRunner.RunAsync("netsh.exe", "int ip reset");
         await ProcessRunner.RunAsync("ipconfig.exe", "/flushdns");
-        log?.Invoke("[完成] 網路堆疊已重設完成，建議重新開機以完全生效。");
+
+        if (!winsock.Success)
+            log?.Invoke($"[警告] Winsock 重設回傳代碼 {winsock.ExitCode}：{winsock.StdErr} {winsock.StdOut}".Trim());
+        if (!tcpip.Success)
+            log?.Invoke($"[警告] TCP/IP 重設回傳代碼 {tcpip.ExitCode}，部分項目可能未重設：{tcpip.StdErr} {tcpip.StdOut}".Trim());
+        log?.Invoke(winsock.Success && tcpip.Success
+            ? "[完成] 網路堆疊已重設完成，建議重新開機以完全生效。"
+            : "[結束] 網路堆疊重設未完全成功，請重新開機後再確認連線。");
     }
 
     public async Task<PingDiagnosticReport> RunLatencyDiagnosticAsync(Action<string>? log = null)
@@ -602,8 +609,30 @@ public sealed class NetworkRepairService
         }
         log?.Invoke("正在重新啟動檔案總管 (explorer.exe)...");
         await ProcessRunner.RunAsync("taskkill.exe", "/f /im explorer.exe");
-        await Task.Delay(600);
-        using var _ = Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = true });
+
+        await Task.Delay(600); // 等待被結束的行程完全退出，避免誤判為仍在執行
+        // Winlogon 通常會自動重啟殼層；若已重啟仍再執行 explorer.exe，只會多開一個檔案總管視窗
+        for (int i = 0; i < 10 && !IsExplorerRunning(); i++)
+            await Task.Delay(300);
+        if (!IsExplorerRunning())
+        {
+            using var _ = Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = true });
+        }
         log?.Invoke("[完成] 檔案總管已重新啟動，介面與右鍵選單設定已立即生效。");
+    }
+
+    private static bool IsExplorerRunning()
+    {
+        using var self = Process.GetCurrentProcess();
+        bool running = false;
+        foreach (var p in Process.GetProcessesByName("explorer"))
+        {
+            using (p)
+            {
+                try { running |= p.SessionId == self.SessionId && !p.HasExited; }
+                catch { /* 行程剛好結束 */ }
+            }
+        }
+        return running;
     }
 }

@@ -75,11 +75,16 @@ public sealed class BackupService
     public string SaveSnapshot(BackupSnapshot snapshot)
     {
         Directory.CreateDirectory(BackupDirectory);
-        var fileName = $"snapshot_{snapshot.Id}_{Guid.NewGuid().ToString("N")[..6]}.json";
-        var fullPath = Path.Combine(BackupDirectory, fileName);
-        snapshot.FilePath = fullPath;
-        var json = JsonSerializer.Serialize(snapshot, JsonOptions);
-        File.WriteAllText(fullPath, json);
+        // 同一快照重複儲存時覆寫同一檔案；先寫暫存檔再改名，避免中途斷電留下損毀的快照
+        if (string.IsNullOrEmpty(snapshot.FilePath))
+        {
+            var fileName = $"snapshot_{snapshot.Id}_{Guid.NewGuid().ToString("N")[..6]}.json";
+            snapshot.FilePath = Path.Combine(BackupDirectory, fileName);
+        }
+        var fullPath = snapshot.FilePath;
+        var tmpPath = fullPath + ".tmp";
+        File.WriteAllText(tmpPath, JsonSerializer.Serialize(snapshot, JsonOptions));
+        File.Move(tmpPath, fullPath, overwrite: true);
         return fullPath;
     }
 
@@ -194,10 +199,11 @@ public sealed class BackupService
                     if (!Enum.TryParse<RegistryValueKind>(entry.ValueKind, out var kind))
                         kind = RegistryValueKind.String;
 
+                    // 快照內容損毀時寧可回報失敗，也不寫入猜測值
                     object valueToWrite = kind switch
                     {
-                        RegistryValueKind.DWord => int.TryParse(entry.SerializedValue, out var d) ? d : 0,
-                        RegistryValueKind.QWord => long.TryParse(entry.SerializedValue, out var q) ? q : 0L,
+                        RegistryValueKind.DWord => int.Parse(entry.SerializedValue ?? ""),
+                        RegistryValueKind.QWord => long.Parse(entry.SerializedValue ?? ""),
                         RegistryValueKind.Binary => Convert.FromBase64String(entry.SerializedValue ?? ""),
                         RegistryValueKind.MultiString => JsonSerializer.Deserialize<string[]>(entry.SerializedValue ?? "[]") ?? [],
                         _ => entry.SerializedValue ?? ""
@@ -269,12 +275,13 @@ public sealed class BackupService
         }
 
         log?.Invoke($"正在建立 Windows 系統還原點「{description}」...");
-        var safeDesc = description.Replace("'", "");
         var script = $@"
 try {{
     Enable-ComputerRestore -Drive $env:SystemDrive -ErrorAction SilentlyContinue
-    Checkpoint-Computer -Description '{safeDesc}' -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop
-    Write-Output 'RESTORE_POINT_OK'
+    $before = [int](Get-ComputerRestorePoint -ErrorAction SilentlyContinue | Measure-Object -Property SequenceNumber -Maximum).Maximum
+    Checkpoint-Computer -Description {PowerShellScript.ToLiteral(description)} -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop -WarningVariable warn -WarningAction SilentlyContinue
+    $after = [int](Get-ComputerRestorePoint -ErrorAction SilentlyContinue | Measure-Object -Property SequenceNumber -Maximum).Maximum
+    if ($after -le $before -and $warn) {{ Write-Output 'RESTORE_POINT_THROTTLED' }} else {{ Write-Output 'RESTORE_POINT_OK' }}
 }} catch {{
     Write-Error $_.Exception.Message
     exit 1
@@ -286,7 +293,14 @@ try {{
             return true;
         }
 
-        log?.Invoke($"[提示] 無法建立系統還原點（常見原因：Windows 24 小時內已建立過還原點，或系統保護已停用）。詳細訊息：{res.StdErr}");
+        // 24 小時內已有還原點時，Checkpoint-Computer 只發出警告而不會失敗
+        if (res.Success && res.StdOut.Contains("RESTORE_POINT_THROTTLED"))
+        {
+            log?.Invoke("[提示] 本次未建立新的還原點：Windows 限制 24 小時內僅能建立一次，請沿用先前的還原點。");
+            return false;
+        }
+
+        log?.Invoke($"[提示] 無法建立系統還原點（常見原因：系統保護已停用）。詳細訊息：{res.StdErr}");
         return false;
     }
 

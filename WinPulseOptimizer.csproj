@@ -10,8 +10,6 @@
     <AssemblyName>WinPulseOptimizer</AssemblyName>
     <RootNamespace>WinPulseOptimizer</RootNamespace>
     <Version>2.9.0</Version>
-    <AssemblyVersion>2.9.0.0</AssemblyVersion>
-    <FileVersion>2.9.0.0</FileVersion>
     <Authors>WinPulse</Authors>
     <Product>WinPulse Windows 一鍵系統優化工具</Product>
     <Description>安全、模組化、可一鍵還原的 Windows 10/11 系統優化與維護工具</Description>
@@ -19,6 +17,11 @@
     <ApplicationIcon>Assets\WinPulse.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <!-- tests/ 為獨立專案，不可被主程式的預設萬用字元納入編譯 -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);tests/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>

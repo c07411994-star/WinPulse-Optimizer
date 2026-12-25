@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- 連結的原始碼含 Windows 專用 API，測試不會呼叫 -->
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <!-- 直接連結不依賴 WPF 的原始碼，讓測試在 Windows 與 Linux 都能執行 -->
+  <ItemGroup>
+    <Compile Include="..\..\Models\OptimizerModels.cs" Link="Linked\OptimizerModels.cs" />
+    <Compile Include="..\..\Services\AppPaths.cs" Link="Linked\AppPaths.cs" />
+    <Compile Include="..\..\Services\FileReplacer.cs" Link="Linked\FileReplacer.cs" />
+    <Compile Include="..\..\Services\PowerShellScript.cs" Link="Linked\PowerShellScript.cs" />
+    <Compile Include="..\..\Services\ProcessRunner.cs" Link="Linked\ProcessRunner.cs" />
+    <Compile Include="..\..\Services\SafeFileCleaner.cs" Link="Linked\SafeFileCleaner.cs" />
+    <Compile Include="..\..\Services\UpdateManifest.cs" Link="Linked\UpdateManifest.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+</Project>

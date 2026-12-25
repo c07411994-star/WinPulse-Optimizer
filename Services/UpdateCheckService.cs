@@ -21,10 +21,12 @@ public sealed record UpdateCheckResult(
     long AssetSizeBytes = 0,
     string? ChecksumsUrl = null)
 {
-    public bool CanSelfUpdate => HasUpdate && !string.IsNullOrWhiteSpace(AssetDownloadUrl);
+    // 沒有 SHA256SUMS.txt 就無法驗證下載內容，一律改走手動下載
+    public bool CanSelfUpdate =>
+        HasUpdate && !string.IsNullOrWhiteSpace(AssetDownloadUrl) && !string.IsNullOrWhiteSpace(ChecksumsUrl);
 
     public string EditionLabel =>
-        string.Equals(AssetName, UpdateCheckService.StandaloneAssetName, StringComparison.OrdinalIgnoreCase)
+        string.Equals(AssetName, UpdateManifest.StandaloneAssetName, StringComparison.OrdinalIgnoreCase)
             ? "獨立攜帶版 (Standalone)"
             : "輕量攜帶版 (Light)";
 
@@ -39,14 +41,14 @@ public sealed record StagedUpdateResult(
     bool Success,
     string StagedExePath,
     string TargetExePath,
-    string Message,
-    bool Sha256Verified);
+    string Message);
 
 public static class UpdateCheckService
 {
-    public const string CurrentVersionText = "2.9.0";
-    public const string LightAssetName = "WinPulse-Portable-Light-win-x64.zip";
-    public const string StandaloneAssetName = "WinPulse-Portable-Standalone-win-x64.zip";
+    /// <summary>版本號唯一來源為 csproj 的 &lt;Version&gt;。</summary>
+    public static readonly string CurrentVersionText =
+        typeof(UpdateCheckService).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+
     public const string ChecksumsAssetName = "SHA256SUMS.txt";
     public const string StagingFolderName = "_update_staging";
     public const string ApplyUpdateArg = "--apply-update";
@@ -125,15 +127,7 @@ public static class UpdateCheckService
                 hasUpdate = latV > curV;
             }
 
-            string preferredAsset = IsCurrentBuildStandalone() ? StandaloneAssetName : LightAssetName;
-            string fallbackAsset = IsCurrentBuildStandalone() ? LightAssetName : StandaloneAssetName;
-
-            string? chosenName = null;
-            string? chosenUrl = null;
-            long chosenSize = 0;
-            string? fallbackNameFound = null;
-            string? fallbackUrlFound = null;
-            long fallbackSizeFound = 0;
+            var assets = new List<UpdateAsset>();
             string? checksumsUrl = null;
 
             if (root.TryGetProperty("assets", out var assetsProp) && assetsProp.ValueKind == JsonValueKind.Array)
@@ -152,33 +146,16 @@ public static class UpdateCheckService
                     }
 
                     if (name.Equals(ChecksumsAssetName, StringComparison.OrdinalIgnoreCase))
-                    {
                         checksumsUrl = dlUrl;
-                    }
-                    else if (name.Equals(preferredAsset, StringComparison.OrdinalIgnoreCase))
-                    {
-                        chosenName = name;
-                        chosenUrl = dlUrl;
-                        chosenSize = size;
-                    }
-                    else if (name.Equals(fallbackAsset, StringComparison.OrdinalIgnoreCase))
-                    {
-                        fallbackNameFound = name;
-                        fallbackUrlFound = dlUrl;
-                        fallbackSizeFound = size;
-                    }
+                    else
+                        assets.Add(new UpdateAsset(name, dlUrl, size));
                 }
             }
 
-            if (chosenUrl is null && fallbackUrlFound is not null)
-            {
-                chosenName = fallbackNameFound;
-                chosenUrl = fallbackUrlFound;
-                chosenSize = fallbackSizeFound;
-            }
+            var chosen = UpdateManifest.SelectAsset(assets, IsCurrentBuildStandalone());
 
             var msg = hasUpdate
-                ? (chosenUrl is not null
+                ? (chosen is not null && checksumsUrl is not null
                     ? $"發現新版本 v{latestClean}（目前為 v{CurrentVersionText}），可直接一鍵下載校驗並自動更新重啟。"
                     : $"發現新版本 v{latestClean}（目前為 v{CurrentVersionText}），是否開啟 GitHub 下載頁面？")
                 : $"目前使用的 v{CurrentVersionText} 已是最新版本！";
@@ -190,9 +167,9 @@ public static class UpdateCheckService
                 LatestVersion: latestClean,
                 ReleaseUrl: url,
                 Message: msg,
-                AssetName: chosenName,
-                AssetDownloadUrl: chosenUrl,
-                AssetSizeBytes: chosenSize,
+                AssetName: chosen?.Name,
+                AssetDownloadUrl: chosen?.Url,
+                AssetSizeBytes: chosen?.SizeBytes ?? 0,
                 ChecksumsUrl: checksumsUrl);
         }
         catch (Exception ex)
@@ -213,9 +190,9 @@ public static class UpdateCheckService
         Action<string>? log = null,
         CancellationToken ct = default)
     {
-        if (!update.CanSelfUpdate || string.IsNullOrWhiteSpace(update.AssetDownloadUrl) || string.IsNullOrWhiteSpace(update.AssetName))
+        if (!update.CanSelfUpdate || string.IsNullOrWhiteSpace(update.AssetDownloadUrl) || string.IsNullOrWhiteSpace(update.AssetName) || string.IsNullOrWhiteSpace(update.ChecksumsUrl))
         {
-            return new StagedUpdateResult(false, "", "", "此版本未附帶可自動更新的壓縮包，請改用瀏覽器前往 GitHub 下載。", false);
+            return new StagedUpdateResult(false, "", "", "此版本未附帶可驗證的自動更新壓縮包，請改用瀏覽器前往 GitHub 下載。");
         }
 
         var targetExePath = Environment.ProcessPath;
@@ -223,7 +200,7 @@ public static class UpdateCheckService
             !File.Exists(targetExePath) ||
             !targetExePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
         {
-            return new StagedUpdateResult(false, "", "", "無法辨識目前執行檔路徑，請改用手動下載更新。", false);
+            return new StagedUpdateResult(false, "", "", "無法辨識目前執行檔路徑，請改用手動下載更新。");
         }
 
         var exeDir = Path.GetDirectoryName(targetExePath);
@@ -233,8 +210,7 @@ public static class UpdateCheckService
                 false,
                 "",
                 targetExePath,
-                $"目前程式目錄無法寫入（{exeDir}），請先點左下角「提權」以系統管理員身分執行，或改由瀏覽器手動下載。",
-                false);
+                $"目前程式目錄無法寫入（{exeDir}），請先點左下角「提權」以系統管理員身分執行，或改由瀏覽器手動下載。");
         }
 
         var stagingDir = Path.Combine(exeDir, StagingFolderName);
@@ -265,35 +241,26 @@ public static class UpdateCheckService
                 },
                 ct).ConfigureAwait(false);
 
-            bool shaVerified = false;
-            if (!string.IsNullOrWhiteSpace(update.ChecksumsUrl))
+            progress?.Invoke(87, "正在驗證 SHA-256 數位指紋...");
+            log?.Invoke("[自動更新] 下載 SHA256SUMS.txt 並校驗壓縮包完整性...");
+
+            var sumsPath = Path.Combine(stagingDir, ChecksumsAssetName);
+            await DownloadTrustedFileAsync(update.ChecksumsUrl, sumsPath, 64 * 1024, null, ct).ConfigureAwait(false);
+            var sumsText = await File.ReadAllTextAsync(sumsPath, ct).ConfigureAwait(false);
+
+            var expectedHash = UpdateManifest.ParseSha256ForAsset(sumsText, update.AssetName);
+            if (string.IsNullOrWhiteSpace(expectedHash))
             {
-                progress?.Invoke(87, "正在驗證 SHA-256 數位指紋...");
-                log?.Invoke("[自動更新] 下載 SHA256SUMS.txt 並校驗壓縮包完整性...");
-
-                var sumsPath = Path.Combine(stagingDir, ChecksumsAssetName);
-                await DownloadTrustedFileAsync(update.ChecksumsUrl, sumsPath, 64 * 1024, null, ct).ConfigureAwait(false);
-                var sumsText = await File.ReadAllTextAsync(sumsPath, ct).ConfigureAwait(false);
-
-                var expectedHash = ParseSha256ForAsset(sumsText, update.AssetName);
-                if (string.IsNullOrWhiteSpace(expectedHash))
-                {
-                    throw new InvalidDataException($"SHA256SUMS.txt 中找不到 {update.AssetName} 的雜湊值，已中止更新。");
-                }
-
-                var actualHash = await ComputeFileSha256HexAsync(zipPath, ct).ConfigureAwait(false);
-                if (!string.Equals(expectedHash, actualHash, StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new InvalidDataException($"SHA-256 校驗不符（預期 {expectedHash[..12]}…，實得 {actualHash[..12]}…），檔案可能已損毀，已中止更新。");
-                }
-
-                shaVerified = true;
-                log?.Invoke($"[自動更新] SHA-256 校驗通過：{actualHash[..16]}...");
+                throw new InvalidDataException($"SHA256SUMS.txt 中找不到 {update.AssetName} 的雜湊值，已中止更新。");
             }
-            else
+
+            var actualHash = await ComputeFileSha256HexAsync(zipPath, ct).ConfigureAwait(false);
+            if (!string.Equals(expectedHash, actualHash, StringComparison.OrdinalIgnoreCase))
             {
-                log?.Invoke("[自動更新] 該 Release 未附帶 SHA256SUMS.txt，改以 ZIP 結構與執行檔標頭驗證。");
+                throw new InvalidDataException($"SHA-256 校驗不符（預期 {expectedHash[..12]}…，實得 {actualHash[..12]}…），檔案可能已損毀，已中止更新。");
             }
+
+            log?.Invoke($"[自動更新] SHA-256 校驗通過：{actualHash[..16]}...");
 
             progress?.Invoke(93, "正在解壓新版主程式...");
             var stagedExePath = Path.Combine(stagingDir, "WinPulseOptimizer.exe");
@@ -318,7 +285,7 @@ public static class UpdateCheckService
             try { File.Delete(zipPath); } catch { /* ignore */ }
 
             progress?.Invoke(100, $"v{update.LatestVersion} 驗證完成，準備自動替換並重啟...");
-            return new StagedUpdateResult(true, stagedExePath, targetExePath, "新版已下載並完成驗證。", shaVerified);
+            return new StagedUpdateResult(true, stagedExePath, targetExePath, "新版已下載並完成驗證。");
         }
         catch (OperationCanceledException)
         {
@@ -329,7 +296,7 @@ public static class UpdateCheckService
         {
             CleanDirectorySafe(stagingDir);
             log?.Invoke($"[自動更新失敗] {ex.Message}");
-            return new StagedUpdateResult(false, "", targetExePath, ex.Message, false);
+            return new StagedUpdateResult(false, "", targetExePath, ex.Message);
         }
     }
 
@@ -420,30 +387,9 @@ public static class UpdateCheckService
         {
             try
             {
-                if (File.Exists(backupPath))
-                    File.Delete(backupPath);
-
-                bool movedOld = false;
-                if (File.Exists(targetExePath))
-                {
-                    File.Move(targetExePath, backupPath);
-                    movedOld = true;
-                }
-
-                try
-                {
-                    File.Copy(currentStagedExe, targetExePath, overwrite: true);
-                    replaced = true;
-                    break;
-                }
-                catch
-                {
-                    if (movedOld && File.Exists(backupPath) && !File.Exists(targetExePath))
-                    {
-                        try { File.Move(backupPath, targetExePath); } catch { /* ignore */ }
-                    }
-                    throw;
-                }
+                FileReplacer.Replace(currentStagedExe, targetExePath, backupPath);
+                replaced = true;
+                break;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -524,31 +470,6 @@ public static class UpdateCheckService
                 await Task.Delay(350).ConfigureAwait(false);
             }
         });
-    }
-
-    public static string? ParseSha256ForAsset(string checksumsContent, string assetName)
-    {
-        if (string.IsNullOrWhiteSpace(checksumsContent) || string.IsNullOrWhiteSpace(assetName))
-            return null;
-
-        foreach (var rawLine in checksumsContent.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
-        {
-            var line = rawLine.Trim();
-            if (line.Length < 66 || line.StartsWith('#')) continue;
-
-            var parts = line.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length < 2) continue;
-
-            var hash = parts[0].Trim();
-            var file = parts[^1].Trim().TrimStart('*');
-            if (hash.Length == 64 &&
-                hash.All(Uri.IsHexDigit) &&
-                file.Equals(assetName, StringComparison.OrdinalIgnoreCase))
-            {
-                return hash.ToLowerInvariant();
-            }
-        }
-        return null;
     }
 
     public static async Task<string> ComputeFileSha256HexAsync(string filePath, CancellationToken ct = default)

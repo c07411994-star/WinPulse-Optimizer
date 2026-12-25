@@ -25,6 +25,19 @@ public sealed class CleanupService
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern int SHQueryRecycleBin(string? pszRootPath, ref SHQUERYRBINFO pSHQueryRBInfo);
 
+    /// <summary>
+    /// 清理暫存目錄時一律保留的目錄：
+    /// 程式本身（可能直接從 %TEMP% 內解壓執行）、資料目錄（無法寫入 LocalAppData 時會退回 %TEMP%，內含還原快照），
+    /// 以及 .NET 單一檔案程式解壓原生 DLL 的 %TEMP%\.net（刪除尚未載入的 DLL 會使執行中的程式當掉，包含獨立版 WinPulse）。
+    /// </summary>
+    internal static readonly string[] ProtectedDirectories =
+    [
+        AppContext.BaseDirectory,
+        AppPaths.DataRoot,
+        Path.Combine(Path.GetTempPath(), ".net"),
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp", ".net")
+    ];
+
     public List<CleanupItem> CreateDefaultItems()
     {
         var userTemp = Path.GetTempPath();
@@ -243,8 +256,9 @@ public sealed class CleanupService
 
                 foreach (var (dir, pattern) in ResolveTargets(item.Id))
                 {
-                    if (!Directory.Exists(dir)) continue;
-                    ScanDirectorySafe(dir, pattern, ref totalSize, ref totalCount);
+                    var (bytes, files) = SafeFileCleaner.Scan(dir, pattern, ProtectedDirectories);
+                    totalSize += bytes;
+                    totalCount += files;
                 }
 
                 var status = totalCount > 0 ? $"發現 {totalCount:N0} 個檔案" : "目前已很乾淨";
@@ -324,8 +338,11 @@ public sealed class CleanupService
                 {
                     foreach (var (dir, pattern) in ResolveTargets(item.Id))
                     {
-                        if (!Directory.Exists(dir)) continue;
-                        CleanDirectorySafe(dir, pattern, dryRun, ref itemFreed, ref itemDeleted);
+                        var (bytes, files) = dryRun
+                            ? SafeFileCleaner.Scan(dir, pattern, ProtectedDirectories)
+                            : SafeFileCleaner.Clean(dir, pattern, ProtectedDirectories);
+                        itemFreed += bytes;
+                        itemDeleted += files;
                     }
                 });
 
@@ -358,102 +375,5 @@ public sealed class CleanupService
         }
 
         return (totalFreed, totalDeleted);
-    }
-
-    private static void ScanDirectorySafe(string rootDir, string pattern, ref long size, ref int count)
-    {
-        try
-        {
-            var rootInfo = new DirectoryInfo(rootDir);
-            if ((rootInfo.Attributes & FileAttributes.ReparsePoint) != 0)
-                return;
-
-            var opts = new EnumerationOptions
-            {
-                IgnoreInaccessible = true,
-                RecurseSubdirectories = pattern == "*",
-                AttributesToSkip = FileAttributes.ReparsePoint
-            };
-
-            foreach (var filePath in Directory.EnumerateFiles(rootDir, pattern, opts))
-            {
-                try
-                {
-                    var fi = new FileInfo(filePath);
-                    if ((fi.Attributes & FileAttributes.ReparsePoint) != 0) continue;
-                    size += fi.Length;
-                    count++;
-                }
-                catch { /* skip locked */ }
-            }
-        }
-        catch { /* ignore inaccessible dir */ }
-    }
-
-    private static void CleanDirectorySafe(string rootDir, string pattern, bool dryRun, ref long freedBytes, ref int deletedFiles)
-    {
-        try
-        {
-            var rootInfo = new DirectoryInfo(rootDir);
-            if ((rootInfo.Attributes & FileAttributes.ReparsePoint) != 0)
-                return;
-
-            var opts = new EnumerationOptions
-            {
-                IgnoreInaccessible = true,
-                RecurseSubdirectories = pattern == "*",
-                AttributesToSkip = FileAttributes.ReparsePoint
-            };
-
-            foreach (var filePath in Directory.EnumerateFiles(rootDir, pattern, opts))
-            {
-                try
-                {
-                    var fi = new FileInfo(filePath);
-                    if ((fi.Attributes & FileAttributes.ReparsePoint) != 0) continue;
-                    long len = fi.Length;
-                    if (!dryRun)
-                    {
-                        if (fi.IsReadOnly) fi.IsReadOnly = false;
-                        fi.Delete();
-                    }
-                    freedBytes += len;
-                    deletedFiles++;
-                }
-                catch { /* file in use -> safely skip */ }
-            }
-
-            // NEVER call Directory.Delete(subDir, true): walk bottom-up skipping ReparsePoints and remove only empty dirs
-            if (!dryRun && pattern == "*")
-            {
-                CleanEmptySubdirectoriesBottomUp(rootDir);
-            }
-        }
-        catch { /* ignore inaccessible dir */ }
-    }
-
-    private static void CleanEmptySubdirectoriesBottomUp(string dir)
-    {
-        try
-        {
-            foreach (var subDir in Directory.EnumerateDirectories(dir))
-            {
-                try
-                {
-                    var di = new DirectoryInfo(subDir);
-                    if ((di.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Offline)) != 0)
-                        continue;
-
-                    CleanEmptySubdirectoriesBottomUp(subDir);
-
-                    if (!Directory.EnumerateFileSystemEntries(subDir).Any())
-                    {
-                        Directory.Delete(subDir, recursive: false);
-                    }
-                }
-                catch { /* subdir has locked file or is protected -> skip */ }
-            }
-        }
-        catch { /* ignore */ }
     }
 }
