@@ -53,12 +53,18 @@ public static class UpdateCheckService
     public const string StagingFolderName = "_update_staging";
     public const string ApplyUpdateArg = "--apply-update";
     public const string PostUpdateCleanupArg = "--post-update-cleanup";
+    public const string UpdateFailedArg = "--update-failed";
+    public const string NoRestartArg = "--no-restart";
+    public const string MinimizedArg = "--minimized";
 
     private const string LatestReleaseApi = "https://api.github.com/repos/c07411994-star/WinPulse-Optimizer/releases/latest";
     private const string FallbackReleasesPage = "https://github.com/c07411994-star/WinPulse-Optimizer/releases";
     private const string TrustedAssetPrefix = "https://github.com/c07411994-star/WinPulse-Optimizer/releases/download/";
     private const long StandaloneSizeThresholdBytes = 20L * 1024L * 1024L;
     private const long MaxDownloadBytes = 350L * 1024L * 1024L;
+
+    /// <summary>啟動清理會刪除暫存目錄，背景下載新版前必須先等它結束。</summary>
+    public static Task StartupCleanup { get; private set; } = Task.CompletedTask;
 
     private static readonly string[] TrustedDownloadHosts =
     [
@@ -279,6 +285,8 @@ public static class UpdateCheckService
             }
 
             var fvi = FileVersionInfo.GetVersionInfo(stagedExePath);
+            if (!AutoUpdatePolicy.IsNewer(fvi.FileVersion, CurrentVersionText))
+                throw new InvalidDataException($"下載的程式版本（{fvi.FileVersion}）並未比目前版本新，已中止更新。");
             log?.Invoke($"[自動更新] 已就緒：{stagedExePath}（版本 {fvi.FileVersion ?? update.LatestVersion}，大小 {stagedInfo.Length / (1024.0 * 1024.0):0.2} MB）");
 
             // 刪除暫存 zip 減少空間佔用
@@ -300,7 +308,11 @@ public static class UpdateCheckService
         }
     }
 
-    public static bool LaunchUpdateHandoff(StagedUpdateResult staged, Action<string>? log = null)
+    /// <param name="silentOption">
+    /// 背景更新時指定 <see cref="MinimizedArg"/>（重啟後常駐系統匣）或 <see cref="NoRestartArg"/>（只替換、不重啟），過程不顯示任何視窗。
+    /// </param>
+    public static bool LaunchUpdateHandoff(
+        StagedUpdateResult staged, Action<string>? log = null, string? silentOption = null)
     {
         try
         {
@@ -314,6 +326,8 @@ public static class UpdateCheckService
             psi.ArgumentList.Add(ApplyUpdateArg);
             psi.ArgumentList.Add(pid.ToString());
             psi.ArgumentList.Add(staged.TargetExePath);
+            if (silentOption is not null)
+                psi.ArgumentList.Add(silentOption);
 
             using var proc = Process.Start(psi);
             if (proc is null)
@@ -342,6 +356,10 @@ public static class UpdateCheckService
 
         if (!int.TryParse(args[idx + 1], out int parentPid) || parentPid <= 0)
             return 1;
+
+        bool restart = !args.Contains(NoRestartArg, StringComparer.OrdinalIgnoreCase);
+        bool minimized = args.Contains(MinimizedArg, StringComparer.OrdinalIgnoreCase);
+        bool silent = minimized || !restart;
 
         var targetExePath = Path.GetFullPath(args[idx + 2]);
         var currentStagedExe = Environment.ProcessPath;
@@ -398,6 +416,16 @@ public static class UpdateCheckService
             }
         }
 
+        if (!replaced && silent)
+        {
+            // 原版仍在：重啟原版並告知這次失敗，避免背景更新反覆重試
+            if (restart)
+            {
+                try { StartTarget(targetExePath, UpdateFailedArg, MinimizedArg); } catch { /* 使用者可自行開啟 */ }
+            }
+            return 3;
+        }
+
         if (!replaced)
         {
             MessageBox.Show(
@@ -408,17 +436,16 @@ public static class UpdateCheckService
             return 3;
         }
 
-        // 3. 啟動已替換完成的正式新版，並指示背景清理 .old 與 _update_staging
+        // 3. 啟動已替換完成的正式新版，並指示背景清理 .old 與 _update_staging（不重啟時由下次啟動清理）
+        if (!restart) return 0;
         try
         {
-            var psi = new ProcessStartInfo
-            {
-                FileName = targetExePath,
-                WorkingDirectory = targetDir ?? AppContext.BaseDirectory,
-                UseShellExecute = false
-            };
-            psi.ArgumentList.Add(PostUpdateCleanupArg);
-            using var _ = Process.Start(psi);
+            if (minimized) StartTarget(targetExePath, PostUpdateCleanupArg, MinimizedArg);
+            else StartTarget(targetExePath, PostUpdateCleanupArg);
+        }
+        catch when (silent)
+        {
+            // 新版已就位，使用者下次開啟即可使用
         }
         catch (Exception ex)
         {
@@ -430,6 +457,18 @@ public static class UpdateCheckService
         }
 
         return 0;
+    }
+
+    private static void StartTarget(string targetExePath, params string[] args)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = targetExePath,
+            WorkingDirectory = Path.GetDirectoryName(targetExePath) ?? AppContext.BaseDirectory,
+            UseShellExecute = false
+        };
+        foreach (var arg in args) psi.ArgumentList.Add(arg);
+        using var _ = Process.Start(psi);
     }
 
     /// <summary>
@@ -449,7 +488,7 @@ public static class UpdateCheckService
         if (!File.Exists(backupPath) && !Directory.Exists(stagingDir))
             return;
 
-        _ = Task.Run(async () =>
+        StartupCleanup = Task.Run(async () =>
         {
             for (int attempt = 0; attempt < 15; attempt++)
             {

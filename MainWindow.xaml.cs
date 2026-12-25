@@ -99,6 +99,10 @@ public partial class MainWindow : Window
     private string? _latestReleaseUrl;
     private UpdateCheckResult? _latestUpdateResult;
     private bool _justUpdated;
+    private bool _silentUpdateFailed;
+    private bool _isStagingUpdate;
+    private StagedUpdateResult? _stagedUpdate;
+    private DateTime? _hiddenSinceUtc;
     private bool _justInstalledLocal;
     private List<InstalledSoftwareItem> _allInstalledSoftware = [];
     private readonly ObservableCollection<InstalledSoftwareItem> _filteredInstalledSoftware = [];
@@ -127,11 +131,12 @@ public partial class MainWindow : Window
     private string _activePowerPlan = "偵測中...";
     private string? _recommendedDnsPresetKey;
 
-    public MainWindow(bool startMinimized = false, bool justUpdated = false, bool justInstalledLocal = false)
+    public MainWindow(bool startMinimized = false, bool justUpdated = false, bool justInstalledLocal = false, bool updateFailed = false)
     {
         InitializeComponent();
         WindowChromeHelper.EnableDarkTitleBar(this);
         _justUpdated = justUpdated;
+        _silentUpdateFailed = updateFailed;
         _justInstalledLocal = justInstalledLocal;
 
         // 動態版本標記同步
@@ -208,6 +213,7 @@ public partial class MainWindow : Window
             }
 
             _isExplicitExit = true;
+            LaunchStagedUpdate(UpdateCheckService.NoRestartArg);
             CleanupOnExit();
             Application.Current.Shutdown();
         }
@@ -290,8 +296,7 @@ public partial class MainWindow : Window
             if (_settings.ShowMiniMonitor)
                 ShowOrCreateMiniMonitor();
 
-            if (_settings.AutoCheckUpdates)
-                _ = RunSilentStartupUpdateCheckAsync(_appCts.Token);
+            _ = RunAutoUpdateLoopAsync(_appCts.Token);
         }
         catch (OperationCanceledException) { /* shutting down */ }
         catch (Exception ex)
@@ -301,25 +306,100 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task RunSilentStartupUpdateCheckAsync(CancellationToken ct)
+    /// <summary>於背景檢查、下載並驗證新版。新版就緒後，於常駐系統匣或結束程式時套用，不打斷使用中的視窗。</summary>
+    private async Task RunAutoUpdateLoopAsync(CancellationToken ct)
     {
+        int assetChecks = 0;
         try
         {
             await Task.Delay(3500, ct);
-            var result = await UpdateCheckService.CheckLatestAsync(ct);
-            if (ct.IsCancellationRequested) return;
+            await UpdateCheckService.StartupCleanup;
 
-            if (result.Success && result.HasUpdate)
+            while (_stagedUpdate is null)
             {
-                if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
-                _ = Dispatcher.BeginInvoke(() => ShowUpdateBanner(result));
+                var next = TimeSpan.FromHours(6);
+                if (_settings.AutoCheckUpdates)
+                {
+                    var result = await UpdateCheckService.CheckLatestAsync(ct);
+                    ct.ThrowIfCancellationRequested();
+                    (var action, next) = AutoUpdatePolicy.Decide(
+                        result.Success, result.HasUpdate, result.CanSelfUpdate, assetChecks);
+
+                    if (action == AutoUpdateAction.WaitForAssets)
+                    {
+                        if (assetChecks++ == 0)
+                            AppendLog($"[自動更新] v{result.LatestVersion} 剛發佈，下載檔尚在準備中，稍後自動重試。");
+                    }
+                    else
+                    {
+                        assetChecks = 0;
+                        if (action == AutoUpdateAction.ShowManualDownload ||
+                            (action == AutoUpdateAction.DownloadSilently && !await TryStageUpdateSilentlyAsync(result, ct)))
+                            ShowUpdateBanner(result);
+                    }
+                }
+
+                if (_stagedUpdate is null)
+                    await Task.Delay(next, ct);
             }
         }
         catch (OperationCanceledException) { /* shutting down */ }
         catch (Exception ex)
         {
-            AppendLog($"[自動檢查更新] 略過：{ex.Message}");
+            AppendLog($"[自動更新] 略過：{ex.Message}");
         }
+    }
+
+    private async Task<bool> TryStageUpdateSilentlyAsync(UpdateCheckResult update, CancellationToken ct)
+    {
+        // 上次背景替換失敗時改由使用者手動觸發；手動更新進行中則不重複下載
+        if (_silentUpdateFailed)
+        {
+            AppendLog("[自動更新] 上次背景更新未能替換程式檔，已保留原版。請改按「一鍵立即更新」。");
+            return false;
+        }
+        if (_updateCts is not null) return true;
+
+        _isStagingUpdate = true;
+        try
+        {
+            var staged = await UpdateCheckService.DownloadAndStageUpdateAsync(update, log: AppendLog, ct: ct);
+            if (!staged.Success) return false;
+
+            _stagedUpdate = staged;
+            ShowUpdateBanner(update);
+            return true;
+        }
+        finally
+        {
+            _isStagingUpdate = false;
+        }
+    }
+
+    /// <summary>主視窗收到系統匣滿 30 秒且沒有作業時，套用已就緒的新版並重啟回系統匣。</summary>
+    private void ApplyStagedUpdateWhenHidden()
+    {
+        if (_stagedUpdate is null) return;
+        if (IsVisible || _isBusy || _isExplicitExit || _trayTrimRunning || _autoRamRunning)
+        {
+            _hiddenSinceUtc = null;
+            return;
+        }
+
+        _hiddenSinceUtc ??= DateTime.UtcNow;
+        if (DateTime.UtcNow - _hiddenSinceUtc < TimeSpan.FromSeconds(30)) return;
+
+        if (LaunchStagedUpdate(UpdateCheckService.MinimizedArg))
+            ExitApplicationCompletely();
+    }
+
+    private bool LaunchStagedUpdate(string? silentOption)
+    {
+        if (_stagedUpdate is not { } staged) return false;
+        _stagedUpdate = null;
+        if (Application.Current is App app)
+            app.ReleaseSingleInstanceForRelaunch();
+        return UpdateCheckService.LaunchUpdateHandoff(staged, AppendLog, silentOption);
     }
 
     private static void OpenSafeHttpsUrl(string? url)
@@ -339,10 +419,13 @@ public partial class MainWindow : Window
     {
         _latestUpdateResult = result;
         _latestReleaseUrl = result.ReleaseUrl;
-        TxtUpdateBannerMsg.Text = result.CanSelfUpdate
+        TxtUpdateBannerMsg.Text = _stagedUpdate is not null
+            ? $"WinPulse v{result.LatestVersion} 已在背景下載並驗證完成，關閉視窗或結束程式後會自動套用。"
+            : result.CanSelfUpdate
             ? $"發現 WinPulse 新版本 v{result.LatestVersion}（目前 v{result.CurrentVersion}，{result.EditionLabel} {result.FormattedSize}），可直接一鍵更新重啟。"
             : $"發現 WinPulse 新版本 v{result.LatestVersion}（目前 v{result.CurrentVersion}），建議前往 GitHub 下載新版攜帶包。";
         BtnSelfUpdate.Visibility = result.CanSelfUpdate ? Visibility.Visible : Visibility.Collapsed;
+        BtnSelfUpdate.Content = _stagedUpdate is not null ? "立即重啟更新" : "一鍵立即更新";
         BtnSelfUpdate.IsEnabled = true;
         BtnCancelSelfUpdate.Visibility = Visibility.Collapsed;
         UpdateBanner.Visibility = Visibility.Visible;
@@ -369,6 +452,19 @@ public partial class MainWindow : Window
         if (_isBusy)
         {
             SetStatusOnly("目前有作業正在執行，請稍候完成後再進行更新。");
+            return;
+        }
+        if (_isStagingUpdate)
+        {
+            SetStatusOnly("正在背景下載新版，完成後會自動套用。");
+            return;
+        }
+        if (_stagedUpdate is not null)
+        {
+            if (LaunchStagedUpdate(silentOption: null))
+                ExitApplicationCompletely();
+            else
+                SetStatusOnly("無法啟動新版替換程序，請改按「前往下載頁」。");
             return;
         }
 
@@ -444,6 +540,8 @@ public partial class MainWindow : Window
                 BtnCancelSelfUpdate.Visibility = Visibility.Collapsed;
                 BtnOpenReleasePage.IsEnabled = true;
                 BtnDismissUpdateBanner.IsEnabled = true;
+                _updateCts?.Dispose();
+                _updateCts = null;
                 SetBusy(false, finalSummary);
             }
         }
@@ -799,8 +897,9 @@ public partial class MainWindow : Window
             },
             onExitApp: () =>
             {
-                if (ConfirmExitWhileBusy())
-                    ExitApplicationCompletely();
+                if (!ConfirmExitWhileBusy()) return;
+                LaunchStagedUpdate(UpdateCheckService.NoRestartArg);
+                ExitApplicationCompletely();
             });
     }
 
@@ -814,6 +913,8 @@ public partial class MainWindow : Window
 
     private async void LiveMonitorTimer_Tick(object? sender, EventArgs e)
     {
+        if (_isExplicitExit) return;
+        ApplyStagedUpdateWhenHidden();
         if (_isExplicitExit) return;
         try
         {

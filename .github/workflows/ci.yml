@@ -27,3 +27,25 @@ jobs:
         env:
           WINPULSE_SYSTEM_TESTS: '1' # 實際變更排程、登錄檔與虛擬網卡，僅限拋棄式 runner
         run: dotnet test tests/WinPulseOptimizer.Tests -c Release --blame --logger "console;verbosity=detailed"
+
+  update:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 9 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Build old and new versions
+        run: |
+          foreach ($b in @(@('old', '1.0.0'), @('new', '99.0.0'))) {
+            dotnet publish WinPulseOptimizer.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:Version=$($b[1]) -o publish/$($b[0])
+            if ($LASTEXITCODE) { exit 1 }
+          }
+
+      - name: Run update end to end
+        run: ./tests/update-e2e.ps1 -OldBuild publish/old/WinPulseOptimizer.exe -NewBuild publish/new/WinPulseOptimizer.exe
