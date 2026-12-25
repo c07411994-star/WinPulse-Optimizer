@@ -54,8 +54,6 @@ Start-Sleep 40
 Check 'window: keeps running the old version while open' (-not $app.HasExited -and (VersionOf $exe) -eq $old)
 $app.Refresh(); $null = $app.CloseMainWindow()
 Check 'window: updates after closing' (WaitFor 30 { (Test-Path $exe) -and (VersionOf $exe) -ne $old })
-Start-Sleep 3
-Check 'window: stays closed' ((Procs).Count -eq 0)
 
 # 3. 關閉自動更新時不得下載
 $exe = NewInstall 'disabled' $OldBuild '{"AutoCheckUpdates":false}'
@@ -69,6 +67,14 @@ $stagedExe = Stage $exe $NewBuild
 Start-Process $stagedExe -ArgumentList '--apply-update', '999999', "`"$exe`"", '--minimized'
 Check 'handoff: replaces the program' (WaitFor 30 { (Test-Path $exe) -and (VersionOf $exe) -eq $new })
 Check 'handoff: restarts minimized' (WaitFor 15 { Procs | Where-Object { $_.CommandLine -match 'post-update-cleanup.*--minimized' } })
+
+# 使用者自行結束程式時只替換，不重新開啟
+$exe = NewInstall 'exit' $OldBuild
+$stagedExe = Stage $exe $NewBuild
+Start-Process $stagedExe -ArgumentList '--apply-update', '999999', "`"$exe`"", '--no-restart'
+Check 'exit: replaces the program' (WaitFor 30 { (Test-Path $exe) -and (VersionOf $exe) -eq $new })
+Start-Sleep 5
+Check 'exit: stays closed' ((Procs).Count -eq 0)
 
 # 5. 程式檔被鎖定：保留並重啟原版，且不再反覆背景更新
 $exe = NewInstall 'locked' $OldBuild
